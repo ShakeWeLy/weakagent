@@ -30,6 +30,10 @@ class BaseAgent(BaseModel, ABC):
     Provides foundational functionality for state transitions, memory management,
     and a step-based execution loop. Subclasses must implement the `step` method.
     """
+    # Agent dependencies such as LLM and memory stores are runtime objects, not
+    # Pydantic data models; allow them to pass through validation unchanged.
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
     # Core attributes
     name: str = Field(..., description="Unique name of the agent")
     description: Optional[str] = Field(None, description="Optional agent description")

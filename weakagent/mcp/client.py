@@ -185,8 +185,9 @@ class MCPClients(ToolCollection):
             http_client=http_client,
             terminate_on_close=terminate_on_close,
         )
-        read_stream, write_stream, _get_session_id = await stack.enter_async_context(ctx)
-        return read_stream, write_stream
+        # Current MCP releases return the two transport streams directly.
+        # Keep the transport tuple opaque so minor API changes do not break connection setup.
+        return await stack.enter_async_context(ctx)
 
     async def _connect(self, server_id: str, open_streams) -> None:
         if server_id in self.sessions:
@@ -211,10 +212,15 @@ class MCPClients(ToolCollection):
         for tool in response.tools:
             original_name = tool.name
             tool_name = self._sanitize_tool_name(f"mcp_{server_id}_{original_name}")
+            # MCP Python models expose the JSON `inputSchema` field as `input_schema`.
+            # Fall back to the wire-format name for compatibility with older clients.
+            input_schema = getattr(tool, "input_schema", None)
+            if input_schema is None:
+                input_schema = getattr(tool, "inputSchema", None)
             server_tool = _make_mcp_client_tool(
                 name=tool_name,
                 description=tool.description or f"MCP tool {original_name} on {server_id}",
-                parameters=tool.inputSchema or {"type": "object", "properties": {}},
+                parameters=input_schema or {"type": "object", "properties": {}},
                 session=session,
                 server_id=server_id,
                 original_name=original_name,
