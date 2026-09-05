@@ -76,11 +76,11 @@ class BaseAgent(BaseModel, ABC):
     )
     session: Optional[SessionMemory] = Field(
         default=None,
-        description="Runtime-scoped session metadata and end-of-loop summary",
+        description="Session metadata and end-of-loop summary",
     )
     long_memory: Optional[LongMemory] = Field(
         default=None,
-        description="Long-term memory message for prompt injection",
+        description="Long-term user memory formatted for system prompt injection",
     )
 
     # IDs

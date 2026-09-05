@@ -16,7 +16,7 @@ logger = get_logger(__name__)
 
 
 class SessionMemorySummaryEntry(BaseModel):
-    """Runtime-level session summary (one per interactive runtime loop)."""
+    """Persisted summary for one interactive or queue session."""
 
     summary_id: str
     session_id: str
@@ -44,7 +44,7 @@ class SessionRecord(BaseModel):
 
 
 class SessionMemory(BaseMemory):
-    """Runtime-scoped session: metadata + summary; messages live in ConversationMemory."""
+    """Session metadata and summary; messages live in ConversationMemory."""
 
     memory_type: MemoryType = Field(default=MemoryType.SESSION)
     db_path: str = Field(default="weakagent.sqlite3")

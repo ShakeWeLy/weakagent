@@ -16,10 +16,10 @@ logger = get_logger(__name__)
 
 class MemoryType(str, Enum):
     CONVERSATION = "conversation"  # append-only per-message log
-    SESSION = "session"  # runtime loop metadata + end-of-runtime summary
-    SHORT = "short"  # agent run context 
-    WORKING = "working"  # single run context. not include history 
-    LONG = "long"  # used after session/runtime complete, to store the long-term memory about user profile and context
+    SESSION = "session"  # session metadata + end-of-loop summary
+    SHORT = "short"  # current agent run context
+    WORKING = "working"  # single workflow context, without full history
+    LONG = "long"  # persistent user profile and cross-session context
 
 
 class BaseMemory(BaseModel, ABC):
