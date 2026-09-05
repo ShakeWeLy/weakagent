@@ -96,6 +96,7 @@ country = "cn"
 # External MCP (e.g. Record App Streamable HTTP on :3001)
 [mcp]
 enabled = true
+description = "Record App MCP：用于查询和管理待办事项、打卡记录"
 transport = "streamable_http"
 server_url = "http://localhost:3001/mcp"
 server_id = "record-app"

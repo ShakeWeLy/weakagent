@@ -29,24 +29,25 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from weakagent.agent import AgentFactory, AgentRuntime, AgentSpec, BriefReActAgent
 from weakagent.llm.llm import LLM
-from weakagent.mcp import MCPClients, attach_mcp_to_tools, load_mcp_settings
+from weakagent.mcp import load_mcp_settings
 from weakagent.prompt.brief_react import ACT_SYSTEM_PROMPT, THINK_SYSTEM_PROMPT
 from weakagent.schemas.tool import TOOL_CHOICE_TYPE, ToolChoice
 from weakagent.skills.manager import SkillManager
 from weakagent.tools import ToolCollection, Terminate
 from weakagent.tools.files import ReadFileTool
+from weakagent.tools.mcp import create_mcp_management_tools
 from weakagent.utils.logger import logger
 SYSTEM_PROMPT = """## Skills
 When the user task matches an entry in <available_skills>, use the `read` tool to load
 the skill file at <location> (usually SKILL.md), then follow its instructions.
 
 ## MCP (Record App)
-Remote tools are prefixed with `mcp_record-app_` (or similar). Use them for todos/checkins:
-- list_todos, add_todo, complete_todo, list_checkins, record_checkin
+Use the local `list_mcp_tools` tool to discover MCP servers and remote tools.
+Then use `run_mcp_tool` with `server_id`, `tool_name`, and `arguments`.
 Read current state with list_* before mutating. Do not invent data.
 """
 
@@ -56,6 +57,14 @@ COMBINED_ACT_PROMPT = f"""{ACT_SYSTEM_PROMPT.rstrip()}
 """
 
 
+def _build_demo_tools() -> ToolCollection:
+    """Mount local tools and MCP management tools when MCP is enabled."""
+    tools = [Terminate(), ReadFileTool()]
+    if load_mcp_settings().enabled:
+        tools.extend(create_mcp_management_tools())
+    return ToolCollection(*tools)
+
+
 class RuntimeSkillsMCPAgent(BriefReActAgent):
     """Brief ReAct agent: runtime loop + skills catalog + MCP tools."""
 
@@ -63,13 +72,15 @@ class RuntimeSkillsMCPAgent(BriefReActAgent):
     description: str = "Interactive agent with skills and external MCP"
     think_system_prompt: str = THINK_SYSTEM_PROMPT
     act_system_prompt: str = COMBINED_ACT_PROMPT
-    available_tools: ToolCollection = ToolCollection(Terminate(), ReadFileTool())
+    available_tools: ToolCollection = _build_demo_tools()
     tool_choices: TOOL_CHOICE_TYPE = ToolChoice.AUTO  # type: ignore
     special_tool_names: List[str] = Field(default_factory=lambda: [Terminate().name])
     skills_enabled: bool = True
     max_steps: int = 12
     verbose: bool = True
     only_last_result: bool = True
+    # AgentRuntime and long-memory tools attach their internal context lazily.
+    model_config = ConfigDict(extra="allow")
 
 
 def _print_skills_catalog() -> None:
@@ -87,18 +98,15 @@ def _print_skills_catalog() -> None:
 
 
 def _print_mcp_tools(agent: RuntimeSkillsMCPAgent) -> None:
-    """Show MCP tools merged into the agent (names are prefixed with mcp_<server>_)"""
+    """Show the local MCP management tools available to the Agent."""
     print("=== MCP tools ===")
-    found = False
-    for name, tool in agent.available_tools.tool_map.items():
-        if not name.startswith("mcp_"):
-            continue
-        found = True
-        orig = getattr(tool, "original_name", "?")
-        sid = getattr(tool, "server_id", "?")
-        print(f"  - {name} (server={sid}, mcp={orig})")
-    if not found:
-        print("  (none — enable [mcp] in config.toml and start the MCP server)")
+    names = ("list_mcp_tools", "run_mcp_tool")
+    mounted = [name for name in names if name in agent.available_tools.tool_map]
+    if mounted:
+        for name in mounted:
+            print(f"  - {name}")
+    else:
+        print("  (none — set [mcp].enabled = true in config.toml)")
 
 
 async def run_interactive_loop(
@@ -109,7 +117,7 @@ async def run_interactive_loop(
     use_long_memory: bool = False,
     user_id: Optional[str] = "demo_user",
 ) -> None:
-    """Create agent, attach MCP tools, then run the CLI loop until exit/quit/q.
+    """Create agent with MCP management tools, then run the CLI loop.
 
     Args:
         first_request: Optional first user message (skips first You> prompt).
@@ -145,10 +153,6 @@ async def run_interactive_loop(
     agent = runtime.get(agent_id)
     assert isinstance(agent, RuntimeSkillsMCPAgent)
 
-    mcp_clients: Optional[MCPClients] = None
-    if mcp_settings.enabled:
-        _, mcp_clients = await attach_mcp_to_tools(agent.available_tools)
-
     _print_skills_catalog()
     _print_mcp_tools(agent)
 
@@ -165,8 +169,6 @@ async def run_interactive_loop(
     except Exception:
         logger.exception("Failed to run interactive loop")
     finally:
-        if mcp_clients is not None:
-            await mcp_clients.disconnect()
         # run_loop already cleanup(agent_id); reset singleton for clean re-run in tests
         AgentRuntime._instance = None
 

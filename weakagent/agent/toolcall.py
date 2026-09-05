@@ -16,10 +16,29 @@ from weakagent.schemas.message import Message
 from weakagent.tools import ToolCollection, Terminate, WebSearch
 from weakagent.tools.special_tool.ask_human import AskHumanTool
 from weakagent.tools.base import BaseTool
+from weakagent.tools.mcp import create_mcp_management_tools
 from weakagent.tools.tool import HotReloadTool, ListToolsTool
+from weakagent.mcp.config import load_mcp_settings
 
 TOOL_CALL_REQUIRED = "Tool calls required but none provided"
 logger = get_logger(__name__)
+
+
+def _build_default_tools() -> ToolCollection:
+    """Build default tools and add MCP controls only when MCP is enabled."""
+    tools: list[BaseTool] = [
+        WebSearch(),
+        AskHumanTool(),
+        Terminate(),
+        ListToolsTool(),
+        HotReloadTool(),
+    ]
+    try:
+        if load_mcp_settings().enabled:
+            tools.extend(create_mcp_management_tools())
+    except Exception as exc:
+        logger.warning("MCP management tools are unavailable: %s", exc)
+    return ToolCollection(*tools)
 
 
 class ToolCallAgent(ReActAgent):
@@ -31,13 +50,7 @@ class ToolCallAgent(ReActAgent):
     system_prompt: str = SYSTEM_PROMPT
     next_step_prompt: str = NEXT_STEP_PROMPT
 
-    available_tools: ToolCollection = ToolCollection(
-        WebSearch(),
-        AskHumanTool(),
-        Terminate(),
-        ListToolsTool(),
-        HotReloadTool(),
-    )
+    available_tools: ToolCollection = _build_default_tools()
     tool_choices: TOOL_CHOICE_TYPE = ToolChoice.AUTO  # type: ignore
     special_tool_names: List[str] = Field(
         default_factory=lambda: [AskHumanTool().name, Terminate().name]
@@ -364,6 +377,8 @@ class ToolCallAgent(ReActAgent):
     ) -> str:
         """Run the agent with cleanup when done."""
         try:
+            if self.verbose:
+                logger.info(f"🧨 ToolcallAgent '{self.name}' available tools: {self.available_tools.tool_map}")
             return await super().run(request)
         finally:
             await self.cleanup()

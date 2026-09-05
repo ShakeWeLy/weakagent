@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from weakagent.llm import LLM
 from weakagent.utils.logger import get_logger
 from weakagent.schemas.message import ROLE_TYPE, Message, Role
+from weakagent.mcp.config import load_mcp_settings
 from weakagent.memory.conversation import ConversationMemory
 from weakagent.memory.short import ShortMemory
 from weakagent.memory.long import LongMemory
@@ -123,6 +124,7 @@ class BaseAgent(BaseModel, ABC):
     skill_filter: Optional[List[str]] = Field(
         default=None, description="Optional allow-list of skill names"
     )
+    mcp_enabled: bool = Field(default=load_mcp_settings().enabled, description="If use mcp")
 
     _system_messages_persisted_session: Optional[str] = PrivateAttr(default=None)
     _pending_recovery_request: Optional[str] = PrivateAttr(default=None)

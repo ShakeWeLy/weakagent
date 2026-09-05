@@ -14,6 +14,7 @@ class MCPServerSpec:
     """One MCP server connection."""
 
     id: str
+    description: str = ""
     transport: str = "streamable_http"  # streamable_http | sse | stdio
     url: Optional[str] = None
     command: Optional[str] = None
@@ -62,6 +63,7 @@ def _mcp_settings_from_section(section: Dict[str, Any]) -> MCPSettings:
         servers.append(
             MCPServerSpec(
                 id=str(section.get("server_id") or section.get("id") or "default"),
+                description=str(section.get("description") or ""),
                 transport=str(section.get("transport") or "streamable_http"),
                 url=section.get("server_url") or section.get("url"),
                 sync_key=section.get("sync_key"),
@@ -95,6 +97,7 @@ def load_mcp_settings(config_path: Optional[str] = None) -> MCPSettings:
 def _spec_from_dict(data: Dict[str, Any]) -> MCPServerSpec:
     return MCPServerSpec(
         id=str(data.get("id") or data.get("server_id") or "mcp"),
+        description=str(data.get("description") or ""),
         transport=str(data.get("transport") or "streamable_http"),
         url=data.get("url") or data.get("server_url"),
         command=data.get("command"),
