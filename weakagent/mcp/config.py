@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from dataclasses import dataclass, field
+import os
 from typing import Any, Dict, List, Optional
 
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
@@ -15,6 +16,7 @@ class MCPServerSpec:
 
     id: str
     description: str = ""
+    available: bool = True
     transport: str = "streamable_http"  # streamable_http | sse | stdio
     url: Optional[str] = None
     command: Optional[str] = None
@@ -48,22 +50,39 @@ class MCPSettings:
     servers: List[MCPServerSpec] = field(default_factory=list)
 
 
+def _env_enabled(enabled: bool) -> bool:
+    """Allow MCP_ENABLED to override the configured global switch."""
+    raw = os.getenv("MCP_ENABLED")
+    if raw is None:
+        return enabled
+    return raw.strip().lower() in {"1", "true", "yes", "on", "enabled"}
+
+
 def _mcp_settings_from_section(section: Dict[str, Any]) -> MCPSettings:
     if not isinstance(section, dict):
         return MCPSettings()
 
     servers: List[MCPServerSpec] = []
 
-    for item in section.get("servers") or []:
-        if not isinstance(item, dict):
-            continue
-        servers.append(_spec_from_dict(item))
+    configured_services = section.get("services")
+    if configured_services is None:
+        configured_services = section.get("servers")
+    if isinstance(configured_services, dict):
+        configured_services = [
+            {**value, "id": key}
+            for key, value in configured_services.items()
+            if isinstance(value, dict)
+        ]
+    for item in configured_services or []:
+        if isinstance(item, dict):
+            servers.append(_spec_from_dict(item))
 
     if not servers and (section.get("server_url") or section.get("url")):
         servers.append(
             MCPServerSpec(
                 id=str(section.get("server_id") or section.get("id") or "default"),
                 description=str(section.get("description") or ""),
+                available=bool(section.get("available", True)),
                 transport=str(section.get("transport") or "streamable_http"),
                 url=section.get("server_url") or section.get("url"),
                 sync_key=section.get("sync_key"),
@@ -73,7 +92,7 @@ def _mcp_settings_from_section(section: Dict[str, Any]) -> MCPSettings:
         )
 
     has_servers = bool(servers)
-    enabled = bool(section.get("enabled", False)) or has_servers
+    enabled = _env_enabled(bool(section.get("enabled", False)) or has_servers)
     return MCPSettings(enabled=enabled, servers=[s for s in servers if s.enabled])
 
 
@@ -98,6 +117,7 @@ def _spec_from_dict(data: Dict[str, Any]) -> MCPServerSpec:
     return MCPServerSpec(
         id=str(data.get("id") or data.get("server_id") or "mcp"),
         description=str(data.get("description") or ""),
+        available=bool(data.get("available", True)),
         transport=str(data.get("transport") or "streamable_http"),
         url=data.get("url") or data.get("server_url"),
         command=data.get("command"),
@@ -112,3 +132,33 @@ def _as_str_dict(value: Any) -> Dict[str, str]:
     if not isinstance(value, dict):
         return {}
     return {str(k): str(v) for k, v in value.items()}
+
+
+def load_available_mcp_services(
+    services: Optional[List[MCPServerSpec]] = None,
+    *,
+    load_env_enabled: bool = True,
+    available_only: bool = True,
+) -> List[MCPServerSpec]:
+    """Return enabled MCP service specifications without opening connections.
+
+    Args:
+        services: Optional in-memory specifications. When omitted, ``config.toml``
+            is loaded so callers can inject demo or test services directly.
+        load_env_enabled: Whether ``MCP_ENABLED`` may disable all services.
+        available_only: Whether to hide services with ``available = false``.
+
+    Returns:
+        Enabled service specifications. Credentials are retained internally for
+        connection setup but should not be exposed by listing tools.
+    """
+    if services is None:
+        settings = load_mcp_settings()
+        candidates = settings.servers if settings.enabled else []
+    else:
+        if load_env_enabled and not _env_enabled(True):
+            return []
+        candidates = [service for service in services if service.enabled]
+    if available_only:
+        candidates = [service for service in candidates if service.available]
+    return list(candidates)

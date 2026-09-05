@@ -3,7 +3,7 @@ import json
 import time
 from typing import Any, List, Optional, Union, overload
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from weakagent.agent.react import ReActAgent
 from weakagent.agent.llm_errors import handle_llm_think_error
@@ -16,7 +16,7 @@ from weakagent.schemas.message import Message
 from weakagent.tools import ToolCollection, Terminate, WebSearch
 from weakagent.tools.special_tool.ask_human import AskHumanTool
 from weakagent.tools.base import BaseTool
-from weakagent.tools.mcp import create_mcp_management_tools
+from weakagent.tools.mcp import create_mcp_tools
 from weakagent.tools.tool import HotReloadTool, ListToolsTool
 from weakagent.mcp.config import load_mcp_settings
 
@@ -24,33 +24,26 @@ TOOL_CALL_REQUIRED = "Tool calls required but none provided"
 logger = get_logger(__name__)
 
 
-def _build_default_tools() -> ToolCollection:
-    """Build default tools and add MCP controls only when MCP is enabled."""
-    tools: list[BaseTool] = [
-        WebSearch(),
-        AskHumanTool(),
-        Terminate(),
-        ListToolsTool(),
-        HotReloadTool(),
-    ]
-    try:
-        if load_mcp_settings().enabled:
-            tools.extend(create_mcp_management_tools())
-    except Exception as exc:
-        logger.warning("MCP management tools are unavailable: %s", exc)
-    return ToolCollection(*tools)
-
-
 class ToolCallAgent(ReActAgent):
     """Base agent class for handling tool/function calls with enhanced abstraction"""
 
     name: str = "toolcall"
     description: str = "an agent that can execute tool calls."
+    mcp_enabled: bool = Field(
+        default_factory=lambda: load_mcp_settings().enabled,
+        description="Whether to add MCP management tools to this Agent",
+    )
 
     system_prompt: str = SYSTEM_PROMPT
     next_step_prompt: str = NEXT_STEP_PROMPT
 
-    available_tools: ToolCollection = _build_default_tools()
+    available_tools: ToolCollection = ToolCollection(
+        WebSearch(),
+        AskHumanTool(),
+        Terminate(),
+        ListToolsTool(),
+        HotReloadTool(),
+    )
     tool_choices: TOOL_CHOICE_TYPE = ToolChoice.AUTO  # type: ignore
     special_tool_names: List[str] = Field(
         default_factory=lambda: [AskHumanTool().name, Terminate().name]
@@ -61,6 +54,18 @@ class ToolCallAgent(ReActAgent):
 
     max_steps: int = 30
     max_observe: Optional[Union[int, bool]] = None # max observe in tool execute result.
+
+    @model_validator(mode="after")
+    def add_mcp_tools(self) -> "ToolCallAgent":
+        """Automatically mount MCP management tools for enabled agents."""
+        if not self.mcp_enabled:
+            return self
+        try:
+            for tool in create_mcp_tools():
+                self.available_tools.add_tool(tool)
+        except Exception as exc:
+            logger.warning("MCP management tools are unavailable: %s", exc)
+        return self
 
     async def think(self) -> bool:
         """Process current state and decide next actions using tools"""

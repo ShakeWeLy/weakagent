@@ -96,15 +96,13 @@ country = "cn"
 # External MCP (e.g. Record App Streamable HTTP on :3001)
 [mcp]
 enabled = true
+
+[[mcp.services]]
+id = "record-app"
+available = true
 description = "Record App MCP：用于查询和管理待办事项、打卡记录"
 transport = "streamable_http"
-server_url = "http://localhost:3001/mcp"
-server_id = "record-app"
-sync_key = "b6b1a2fef37f7e89ffb60dfb"   # also sent as X-Sync-Key; use your real 8+ char key
+url = "http://localhost:3001/mcp"
+sync_key = "b6b1a2fef37f7e89ffb60dfb"
 
-# Multi-server example (comment flat keys above and use this instead):
-# [[mcp.servers]]
-# id = "record-app"
-# transport = "streamable_http"
-# url = "http://localhost:3001/mcp"
-# sync_key = "your-sync-key"
+# Add more [[mcp.services]] entries for additional MCP servers.

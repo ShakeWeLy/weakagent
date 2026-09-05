@@ -1,25 +1,9 @@
 """
 Runtime loop + Skills + MCP combined demo.
-
-Flow:
-  skills/ + workspace/skills/  -> <available_skills> in act system prompt
-  config.toml [mcp]            -> MCP tools merged into agent
-  AgentRuntime.run_loop()      -> interactive You> loop, session transcript persists
-
-Prerequisites:
-  - config.toml: [llm.fast], [skills], [mcp] (Record App on :3001 if using MCP)
-  - Optional: skills/demo-skill/SKILL.md
-
-Run from project root:
-
-    python examples/10_mcp_agent_demo.py
-    python examples/10_mcp_agent_demo.py --request "列出待办"
-    python examples/10_mcp_agent_demo.py --load-last-session
 """
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import sys
 from pathlib import Path
@@ -31,82 +15,48 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from pydantic import ConfigDict, Field
 
-from weakagent.agent import AgentFactory, AgentRuntime, AgentSpec, BriefReActAgent
+from weakagent.agent import AgentFactory, AgentRuntime, AgentSpec, ToolCallAgent
 from weakagent.llm.llm import LLM
-from weakagent.mcp import load_mcp_settings
+from weakagent.mcp import load_available_mcp_services, load_mcp_settings
 from weakagent.prompt.brief_react import ACT_SYSTEM_PROMPT, THINK_SYSTEM_PROMPT
 from weakagent.schemas.tool import TOOL_CHOICE_TYPE, ToolChoice
 from weakagent.skills.manager import SkillManager
 from weakagent.tools import ToolCollection, Terminate
 from weakagent.tools.files import ReadFileTool
-from weakagent.tools.mcp import create_mcp_management_tools
+from weakagent.tools.mcp import create_mcp_tools
 from weakagent.utils.logger import logger
-SYSTEM_PROMPT = """## Skills
-When the user task matches an entry in <available_skills>, use the `read` tool to load
-the skill file at <location> (usually SKILL.md), then follow its instructions.
 
-## MCP (Record App)
-Use the local `list_mcp_tools` tool to discover MCP servers and remote tools.
-Then use `run_mcp_tool` with `server_id`, `tool_name`, and `arguments`.
-Read current state with list_* before mutating. Do not invent data.
-"""
 
-COMBINED_ACT_PROMPT = f"""{ACT_SYSTEM_PROMPT.rstrip()}
 
-{SYSTEM_PROMPT.strip()}
-"""
+def _demo_mcp_services():
+    """Load available demo services from config.toml without connecting."""
+    settings = load_mcp_settings()
+    if not settings.enabled:
+        return []
+    return load_available_mcp_services(settings.servers)
 
 
 def _build_demo_tools() -> ToolCollection:
-    """Mount local tools and MCP management tools when MCP is enabled."""
+    """Mount local tools and the three MCP tools when MCP is enabled."""
     tools = [Terminate(), ReadFileTool()]
-    if load_mcp_settings().enabled:
-        tools.extend(create_mcp_management_tools())
+    services = _demo_mcp_services()
+    if services:
+        tools.extend(create_mcp_tools(services))
     return ToolCollection(*tools)
 
 
-class RuntimeSkillsMCPAgent(BriefReActAgent):
-    """Brief ReAct agent: runtime loop + skills catalog + MCP tools."""
-
+class RuntimeSkillsMCPAgent(ToolCallAgent):
+    """runtime loop + skills catalog + MCP tools."""
     name: str = "runtime_skills_mcp"
     description: str = "Interactive agent with skills and external MCP"
-    think_system_prompt: str = THINK_SYSTEM_PROMPT
-    act_system_prompt: str = COMBINED_ACT_PROMPT
     available_tools: ToolCollection = _build_demo_tools()
-    tool_choices: TOOL_CHOICE_TYPE = ToolChoice.AUTO  # type: ignore
-    special_tool_names: List[str] = Field(default_factory=lambda: [Terminate().name])
+
     skills_enabled: bool = True
     max_steps: int = 12
     verbose: bool = True
     only_last_result: bool = True
     # AgentRuntime and long-memory tools attach their internal context lazily.
     model_config = ConfigDict(extra="allow")
-
-
-def _print_skills_catalog() -> None:
-    """List enabled skills from builtin + workspace directories."""
-    mgr = SkillManager()
-    entries = mgr.filter_skills()
-    print("=== Skills (enabled) ===")
-    if not entries:
-        print("  (none — add skills under skills/ or workspace/skills/)")
-        return
-    for e in entries:
-        desc = (e.skill.description or "")[:70]
-        print(f"  - {e.skill.name}: {desc}")
-        print(f"    file: {e.skill.file_path}")
-
-
-def _print_mcp_tools(agent: RuntimeSkillsMCPAgent) -> None:
-    """Show the local MCP management tools available to the Agent."""
-    print("=== MCP tools ===")
-    names = ("list_mcp_tools", "run_mcp_tool")
-    mounted = [name for name in names if name in agent.available_tools.tool_map]
-    if mounted:
-        for name in mounted:
-            print(f"  - {name}")
-    else:
-        print("  (none — set [mcp].enabled = true in config.toml)")
 
 
 async def run_interactive_loop(
@@ -126,8 +76,7 @@ async def run_interactive_loop(
         use_long_memory: Enable long memory on agent init; extract on loop exit.
         user_id: agent.user_id for session, conversation, and long_term_memory rows.
     """
-    mcp_settings = load_mcp_settings()
-    print(f"MCP enabled: {mcp_settings.enabled}")
+    print(f"MCP enabled: {bool(_demo_mcp_services())}")
 
     factory = AgentFactory()
     factory.register_spec(
@@ -152,13 +101,7 @@ async def run_interactive_loop(
     )
     agent = runtime.get(agent_id)
     assert isinstance(agent, RuntimeSkillsMCPAgent)
-
-    _print_skills_catalog()
-    _print_mcp_tools(agent)
-
-    print("\n=== Runtime loop (type exit / quit / q to end) ===")
-    print("Layers: session transcript (跨轮) | skills | MCP tools\n")
-
+    
     try:
         await runtime.run_loop(
             agent_id,
@@ -174,44 +117,12 @@ async def run_interactive_loop(
 
 
 async def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="AgentRuntime.run_loop + skills + MCP",
-    )
-    parser.add_argument(
-        "--request",
-        default=None,
-        help="Optional first user message before interactive prompts",
-    )
-    parser.add_argument(
-        "--load-last-session",
-        action="store_true",
-        help="Load raw messages from the previous runtime session (default: last 10)",
-    )
-    parser.add_argument(
-        "--last-session-messages",
-        type=int,
-        default=10,
-        help="How many raw messages to load (-1 = all). Used with --load-last-session",
-    )
-    parser.add_argument(
-        "--use-long-memory",
-        action="store_true",
-        help="Enable long memory on agent init; extract from session on loop exit",
-    )
-    parser.add_argument(
-        "--user-id",
-        default="demo_user",
-        help="agent.user_id for session / conversation / long memory",
-    )
-    args = parser.parse_args()
-
+    # Keep the demo deterministic: the Agent receives this prompt on startup.
+    first_request = "测试mcp, 列出2026年9月5日的todo列表"
+    print(f"Input: {first_request}")
     try:
         await run_interactive_loop(
-            first_request=args.request,
-            load_last_session=args.load_last_session,
-            last_session_messages=args.last_session_messages,
-            use_long_memory=args.use_long_memory,
-            user_id=args.user_id or None,
+            first_request=first_request,
         )
     except KeyboardInterrupt:
         print("\nInterrupted.")

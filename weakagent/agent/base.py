@@ -12,7 +12,6 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from weakagent.llm import LLM
 from weakagent.utils.logger import get_logger
 from weakagent.schemas.message import ROLE_TYPE, Message, Role
-from weakagent.mcp.config import load_mcp_settings
 from weakagent.memory.conversation import ConversationMemory
 from weakagent.memory.short import ShortMemory
 from weakagent.memory.long import LongMemory
@@ -116,7 +115,7 @@ class BaseAgent(BaseModel, ABC):
     summarize_short_memory: bool = Field(default=False, description="If return the summarize of the short memory")
     summarize_working_memory: bool = Field(default=False, description="If summarize the working memory to enable SKILLS_USAGE_PROMPT")
     verbose: bool = Field(default=False, description="If verbose the agent execution, llm input and output")
-    use_long_memory: bool = Field(default=False, description="If use long-term memory")
+    use_long_memory: bool = Field(default=False, description="If use long-term memory, add to system message")
     only_save_last_result_to_short: bool = Field(default=False, description="If only save the last result to the short memory")
     skills_enabled: bool = Field(
         default=True, description="Inject <available_skills> into system prompts"
@@ -124,8 +123,6 @@ class BaseAgent(BaseModel, ABC):
     skill_filter: Optional[List[str]] = Field(
         default=None, description="Optional allow-list of skill names"
     )
-    mcp_enabled: bool = Field(default=load_mcp_settings().enabled, description="If use mcp")
-
     _system_messages_persisted_session: Optional[str] = PrivateAttr(default=None)
     _pending_recovery_request: Optional[str] = PrivateAttr(default=None)
     _last_recovery_fingerprint: Optional[str] = PrivateAttr(default=None)
