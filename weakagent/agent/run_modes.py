@@ -19,7 +19,7 @@ class AgentRunMixin:
     """Mixin providing run / loop / queue execution on :class:`AgentRuntime`.
 
     Expects the host class to expose registry access (``get``, ``get_meta``),
-    session helpers (``_load_last_runtime_session``, ``_finalize_*``),
+    session helpers (``_prepare_runtime_session``, ``_finalize_*``),
     ``cleanup``, and queue fields (``request_queue``, ``result_queue``, ``_loop``).
     """
 
@@ -73,12 +73,20 @@ class AgentRunMixin:
         input_source: Optional[BaseInputSource] = None,
         output_source: Optional[BaseOutputSource] = None,
         emit_output: bool = True,
+        load_session_id: Optional[str] = None,
         load_last_session: bool = False,
         last_session_messages: int = 10,
     ) -> str:
-        """Run an agent synchronously (await until completion)."""
-        self._load_last_runtime_session(
+        """Run an agent synchronously (await until completion).
+
+        Args:
+            load_session_id: Resume this session id (preferred for Web Chat).
+            load_last_session: CLI helper — load the *previous* session for agent.
+            last_session_messages: Cap when hydrating (0 / negative = all).
+        """
+        self._prepare_runtime_session(
             agent_id,
+            load_session_id=load_session_id,
             load_last_session=load_last_session,
             last_session_messages=last_session_messages,
         )
@@ -106,6 +114,7 @@ class AgentRunMixin:
         input_source: Optional[BaseInputSource] = None,
         output_source: Optional[BaseOutputSource] = None,
         emit_output: bool = False,
+        load_session_id: Optional[str] = None,
         load_last_session: bool = False,
         last_session_messages: int = 10,
     ) -> asyncio.Task[str]:
@@ -126,6 +135,7 @@ class AgentRunMixin:
                 input_source=input_source,
                 output_source=output_source,
                 emit_output=emit_output,
+                load_session_id=load_session_id,
                 load_last_session=load_last_session,
                 last_session_messages=last_session_messages,
             )
@@ -150,12 +160,14 @@ class AgentRunMixin:
         *,
         input_source: Optional[BaseInputSource] = None,
         output_source: Optional[BaseOutputSource] = None,
+        load_session_id: Optional[str] = None,
         load_last_session: bool = True,
         last_session_messages: int = 10,
     ):
         """Interactive loop: read via input_source until exit/quit/q."""
-        self._load_last_runtime_session(
+        self._prepare_runtime_session(
             agent_id,
+            load_session_id=load_session_id,
             load_last_session=load_last_session,
             last_session_messages=last_session_messages,
         )
@@ -204,6 +216,7 @@ class AgentRunMixin:
         self: AgentRuntime,
         agent_id: str,
         *,
+        load_session_id: Optional[str] = None,
         load_last_session: bool = False,
         last_session_messages: int = 10,
     ) -> asyncio.Task:
@@ -214,6 +227,7 @@ class AgentRunMixin:
         meta.queue_task = asyncio.create_task(
             self.run_loop_async(
                 agent_id,
+                load_session_id=load_session_id,
                 load_last_session=load_last_session,
                 last_session_messages=last_session_messages,
             ),
@@ -248,12 +262,14 @@ class AgentRunMixin:
         self: AgentRuntime,
         agent_id: str,
         *,
+        load_session_id: Optional[str] = None,
         load_last_session: bool = False,
         last_session_messages: int = 10,
     ) -> asyncio.Task:
         """Start the queue consumer in the background if not already running."""
         return self.run_queue_loop(
             agent_id,
+            load_session_id=load_session_id,
             load_last_session=load_last_session,
             last_session_messages=last_session_messages,
         )
@@ -298,12 +314,14 @@ class AgentRunMixin:
         self: AgentRuntime,
         agent_id: str,
         *,
+        load_session_id: Optional[str] = None,
         load_last_session: bool = False,
         last_session_messages: int = 10,
     ) -> None:
         """Consume request_queue: one request -> one run -> one result; drain backlog."""
-        self._load_last_runtime_session(
+        self._prepare_runtime_session(
             agent_id,
+            load_session_id=load_session_id,
             load_last_session=load_last_session,
             last_session_messages=last_session_messages,
         )

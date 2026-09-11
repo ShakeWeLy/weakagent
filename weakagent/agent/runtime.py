@@ -112,6 +112,126 @@ class AgentRuntime(AgentRunMixin):
         self._wire_session(agent, agent_id=resolved_id, agent_type=resolved_type)
         return resolved_id
 
+    def bind_session_id(self, agent_id: str, session_id: str) -> None:
+        """Point agent session / conversation / short_memory at ``session_id``."""
+        if not session_id:
+            raise ValueError("session_id cannot be empty")
+        agent = self.get(agent_id)
+        agent.session_id = session_id
+        if agent.session is not None:
+            agent.session.session_id = session_id
+        if agent.conversation is not None:
+            agent.conversation.session_id = session_id
+        if agent.short_memory is not None:
+            agent.short_memory.session_id = session_id
+        # Keep wiring consistent (agent_id on conversation rows, ensure session row).
+        meta = self.get_meta(agent_id)
+        self._wire_session(agent, agent_id=agent_id, agent_type=meta.agent_type)
+
+    def load_session(
+        self,
+        agent_id: str,
+        session_id: str,
+        *,
+        last_n: Optional[int] = None,
+        force: bool = False,
+    ) -> int:
+        """Resume a specific session into short_memory / session.messages.
+
+        Unlike ``load_last_session`` (CLI: pull the *previous* session), this binds
+        ``session_id`` and loads that session's persisted conversation messages.
+
+        Returns:
+            Number of messages loaded (0 if skipped or empty).
+        """
+        return self._load_session_by_id(
+            agent_id,
+            session_id=session_id,
+            last_n=last_n,
+            force=force,
+        )
+
+    def _load_session_by_id(
+        self,
+        agent_id: str,
+        *,
+        session_id: str,
+        last_n: Optional[int] = None,
+        force: bool = False,
+    ) -> int:
+        """Bind ``session_id`` and hydrate memory from ConversationMemory."""
+        agent = self.get(agent_id)
+        self.bind_session_id(agent_id, session_id)
+
+        short = agent.short_memory
+        sess = agent.session
+        if short is None:
+            return 0
+        if short.messages and not force:
+            logger.debug(
+                "Skip load_session_id: short_memory already has %s message(s)",
+                len(short.messages),
+            )
+            return 0
+
+        db_path = getattr(short, "db_path", None) or (
+            getattr(sess, "db_path", None) if sess is not None else None
+        )
+        try:
+            limit = last_n if last_n is not None and last_n > 0 else None
+            messages = ConversationMemory.fetch_messages(
+                db_path=db_path,
+                session_id=session_id,
+                last_n=limit,
+                exclude_roles=("system",),
+            )
+            if not messages:
+                return 0
+            short.messages = list(messages)
+            if sess is not None:
+                sess.messages = list(messages)
+            logger.info(
+                "Loaded %s message(s) for session_id=%s agent_id=%s",
+                len(messages),
+                session_id,
+                agent_id,
+            )
+            return len(messages)
+        except Exception:
+            logger.exception(
+                "Failed to load session_id=%s for agent_id=%s",
+                session_id,
+                agent_id,
+            )
+            return 0
+
+    def _prepare_runtime_session(
+        self,
+        agent_id: str,
+        *,
+        load_session_id: Optional[str] = None,
+        load_last_session: bool = False,
+        last_session_messages: int = 10,
+    ) -> None:
+        """Hydrate memory before a run.
+
+        Priority:
+        1. ``load_session_id`` — resume that session (Web / explicit chat id)
+        2. ``load_last_session`` — CLI: pull prior session for this agent
+        """
+        if load_session_id:
+            self._load_session_by_id(
+                agent_id,
+                session_id=load_session_id,
+                last_n=last_session_messages if last_session_messages > 0 else None,
+            )
+            return
+        self._load_last_runtime_session(
+            agent_id,
+            load_last_session=load_last_session,
+            last_session_messages=last_session_messages,
+        )
+
     def _load_last_runtime_session(
         self,
         agent_id: str,
@@ -122,7 +242,10 @@ class AgentRuntime(AgentRunMixin):
         """Hydrate in-memory session + short memory from the prior runtime loop.
 
         Messages are read from :class:`ConversationMemory` for the latest closed
-        session of this ``agent_id`` (not the new empty ``session_id``).
+        session of this ``agent_id`` (not the current ``session_id``).
+
+        Prefer ``load_session_id`` / :meth:`load_session` when you need to resume
+        a specific chat session.
         """
         if not load_last_session:
             return
@@ -130,10 +253,9 @@ class AgentRuntime(AgentRunMixin):
         sess = agent.session
         if sess is None:
             return
-        if sess.messages:
+        if sess.messages or agent.short_memory.messages:
             logger.debug(
-                "Skip load_last_session: session already has %s message(s)",
-                len(sess.messages),
+                "Skip load_last_session: session already has message(s)",
             )
             return
         try:
