@@ -54,6 +54,17 @@ class BriefReActAgent(ToolCallAgent):
 
             logger.info(f"Brief think content: {content}")
             logger.info(f"Brief think reasoning content: {self.llm.last_reasoning_content}")
+            if content or self.llm.last_reasoning_content:
+                self._emit_event(
+                    "agent_thought",
+                    {
+                        "name": self.name,
+                        "content": content or "",
+                        "reasoning_content": self.llm.last_reasoning_content or "",
+                        "current_step": getattr(self, "current_step", 0),
+                        "stage": "brief_think",
+                    },
+                )
             if self.brief_hink_message_proccess == BriefMessageProccess.USER:
                 self.update_memory(Role.USER, content, reasoning_content=self.llm.last_reasoning_content)
             elif self.brief_hink_message_proccess == BriefMessageProccess.ASSISTANT:
@@ -112,6 +123,21 @@ class BriefReActAgent(ToolCallAgent):
                 f"🧰 Tools being prepared: {[call.function.name for call in tool_calls]}"
             )
             logger.info(f"🔧 Tool arguments: {tool_calls[0].function.arguments}")
+
+        if content or reasoning:
+            self._emit_event(
+                "agent_thought",
+                {
+                    "name": self.name,
+                    "content": content or "",
+                    "reasoning_content": reasoning or "",
+                    "current_step": getattr(self, "current_step", 0),
+                    "stage": "act",
+                    "tool_names": [
+                        call.function.name for call in tool_calls if call and call.function
+                    ],
+                },
+            )
 
         try:
             if response is None:

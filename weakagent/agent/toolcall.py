@@ -108,6 +108,21 @@ class ToolCallAgent(ReActAgent):
             )
             logger.info(f"🔧 Tool arguments: {tool_calls[0].function.arguments}")
 
+        if content or reasoning:
+            self._emit_event(
+                "agent_thought",
+                {
+                    "name": self.name,
+                    "content": content or "",
+                    "reasoning_content": reasoning or "",
+                    "current_step": getattr(self, "current_step", 0),
+                    "stage": "think",
+                    "tool_names": [
+                        call.function.name for call in tool_calls if call and call.function
+                    ],
+                },
+            )
+
         try:
             if response is None:
                 raise RuntimeError("No response received from the LLM")
@@ -256,6 +271,13 @@ class ToolCallAgent(ReActAgent):
                 else f"Cmd `{name}` completed with no output: {result.error}"
             )
 
+            raw_output = getattr(result, "output", None) or getattr(result, "error", None) or ""
+            output_text = str(raw_output)
+            max_output_chars = 8000
+            output_truncated = len(output_text) > max_output_chars
+            if output_truncated:
+                output_text = output_text[:max_output_chars] + "\n...[truncated]"
+
             self._emit_event(
                 "agent_tool_call_end",
                 {
@@ -264,7 +286,9 @@ class ToolCallAgent(ReActAgent):
                     "current_step": getattr(self, "current_step", 0),
                     "duration_ms": elapsed_ms,
                     "success": bool(getattr(result, "success", False)),
-                    "output_len": len((getattr(result, "output", "") or "")),
+                    "output": output_text,
+                    "output_len": len(str(raw_output)),
+                    "output_truncated": output_truncated,
                     "error": getattr(result, "error", None),
                 },
             )
