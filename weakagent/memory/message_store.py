@@ -53,6 +53,9 @@ def find_assistant_for_tool(messages: List[Message], tool_idx: int) -> Optional[
 
 
 def expand_start_for_tool_integrity(messages: List[Message], start: int) -> int:
+    '''
+    
+    '''
     start = max(0, start)
     while True:
         expanded = start
@@ -130,18 +133,34 @@ def message_from_storage_row(row: Any) -> Message:
     except Exception:
         extra = {}
 
+    keys = set(row.keys()) if hasattr(row, "keys") else set()
+    msg_id = row["message_id"] if "message_id" in keys else extra.get("message_id")
+    parent_id = row["parent_id"] if "parent_id" in keys else extra.get("parent_id")
+    run_id = row["run_id"] if "run_id" in keys else extra.get("run_id")
+    parent_run_id = (
+        row["parent_run_id"] if "parent_run_id" in keys else extra.get("parent_run_id")
+    )
+
     tool_calls_raw = extra.get("tool_calls")
     if role == "assistant" and tool_calls_raw:
-        return Message.from_tool_calls(
+        msg = Message.from_tool_calls(
             tool_calls_raw,
             content=content or "",
             reasoning_content=extra.get("reasoning_content"),
         )
-
-    return Message(
-        role=role,  # type: ignore[arg-type]
-        content=content,
-        name=extra.get("name"),
-        tool_call_id=extra.get("tool_call_id"),
-        reasoning_content=extra.get("reasoning_content"),
+    else:
+        msg = Message(
+            role=role,  # type: ignore[arg-type]
+            content=content,
+            name=extra.get("name"),
+            tool_call_id=extra.get("tool_call_id"),
+            reasoning_content=extra.get("reasoning_content"),
+        )
+    return msg.model_copy(
+        update={
+            "id": str(msg_id) if msg_id else None,
+            "parent_id": str(parent_id) if parent_id else None,
+            "run_id": str(run_id) if run_id else None,
+            "parent_run_id": str(parent_run_id) if parent_run_id else None,
+        }
     )

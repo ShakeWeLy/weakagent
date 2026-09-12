@@ -48,9 +48,11 @@ class ChatAgent(BaseAgent):
             temperature=0.0,
             verbose=self.verbose,
         )
+        text = content or ""
         self.update_memory(
             "assistant",
-            content,
+            text,
             reasoning_content=self.llm.last_reasoning_content,
         )
-        return content
+        self.last_result = text
+        return text

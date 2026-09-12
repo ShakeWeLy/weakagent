@@ -59,6 +59,14 @@ class SessionMemory(BaseMemory):
     agent_id: Optional[str] = None
     title: Optional[str] = None
     status: str = Field(default="active")
+    active_leaf_id: Optional[str] = Field(
+        default=None,
+        description="Active branch tip message_id for this session",
+    )
+    active_run_id: Optional[str] = Field(
+        default=None,
+        description="Active agent run_id for this session",
+    )
 
     @model_validator(mode="after")
     def _init_session(self) -> "SessionMemory":
@@ -78,6 +86,8 @@ class SessionMemory(BaseMemory):
                     agent_id TEXT,
                     title TEXT,
                     status TEXT DEFAULT 'active',
+                    active_leaf_id TEXT,
+                    active_run_id TEXT,
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
                 )
@@ -151,6 +161,14 @@ class SessionMemory(BaseMemory):
                 "ON session_memory_summary(session_id)"
             )
 
+        sess_cols = {
+            r[1] for r in conn.execute("PRAGMA table_info(session)").fetchall()
+        }
+        if sess_cols:
+            for col in ("active_leaf_id", "active_run_id"):
+                if col not in sess_cols:
+                    conn.execute(f"ALTER TABLE session ADD COLUMN {col} TEXT")
+
 
     #--------------------------------------------
     # Session CRUD
@@ -161,14 +179,16 @@ class SessionMemory(BaseMemory):
                 """
                 INSERT INTO session(
                     session_id, user_id, agent_type, agent_id, title, status,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    active_leaf_id, active_run_id, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(session_id) DO UPDATE SET
                     user_id = excluded.user_id,
                     agent_type = excluded.agent_type,
                     agent_id = excluded.agent_id,
                     title = excluded.title,
                     status = excluded.status,
+                    active_leaf_id = COALESCE(excluded.active_leaf_id, session.active_leaf_id),
+                    active_run_id = COALESCE(excluded.active_run_id, session.active_run_id),
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -178,11 +198,47 @@ class SessionMemory(BaseMemory):
                     self.agent_id,
                     self.title,
                     self.status,
+                    self.active_leaf_id,
+                    self.active_run_id,
                     self.utc_now_iso(),
                     self.utc_now_iso(),
                 ),
             )
             conn.commit()
+
+    def set_active_leaf(
+        self,
+        leaf_id: Optional[str],
+        *,
+        run_id: Optional[str] = None,
+    ) -> None:
+        """Persist the active branch tip for this session."""
+        self.active_leaf_id = leaf_id
+        if run_id is not None:
+            self.active_run_id = run_id
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE session
+                SET active_leaf_id = ?, active_run_id = COALESCE(?, active_run_id),
+                    updated_at = ?
+                WHERE session_id = ?
+                """,
+                (leaf_id, run_id, self.utc_now_iso(), self.session_id),
+            )
+            conn.commit()
+
+    def load_active_leaf(self) -> Optional[str]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT active_leaf_id, active_run_id FROM session WHERE session_id = ?",
+                (self.session_id,),
+            ).fetchone()
+        if not row:
+            return None
+        self.active_leaf_id = row["active_leaf_id"]
+        self.active_run_id = row["active_run_id"]
+        return self.active_leaf_id
 
     @classmethod
     def get_last_session_id(cls, db_path: Optional[str] = None) -> Optional[str]:

@@ -29,6 +29,15 @@ class Message(BaseModel):
     name: Optional[str] = Field(default=None)
     tool_call_id: Optional[str] = Field(default=None)
     base64_image: Optional[str] = Field(default=None) # base64 encoded image
+    # Branching (ChatGPT-style versions). Linear chats leave these None until first write.
+    id: Optional[str] = Field(default=None, description="Stable conversation message id")
+    parent_id: Optional[str] = Field(
+        default=None, description="Parent message id in the conversation tree"
+    )
+    run_id: Optional[str] = Field(default=None, description="Agent run that produced this message")
+    parent_run_id: Optional[str] = Field(
+        default=None, description="Prior run this message/run was branched from"
+    )
 
     def __add__(self, other) -> List["Message"]:
         """支持 Message + list 或 Message + Message 的操作"""

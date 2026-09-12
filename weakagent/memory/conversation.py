@@ -7,6 +7,7 @@ from typing import Any, Dict, Iterable, List, Optional
 from pydantic import Field
 
 from weakagent.memory.base import BaseMemory, MemoryType
+from weakagent.memory.branch import resolve_branch_path
 from weakagent.memory.message_store import (
     message_from_storage_row,
     select_last_n_messages_with_integrity,
@@ -19,10 +20,7 @@ logger = get_logger(__name__)
 
 
 class ConversationMemory(BaseMemory):
-    """Append-only store: persist every message at the most basic level.
-
-    No session metadata or summaries here — those live in ``SessionMemory``.
-    """
+    """Persist every message; supports ChatGPT-style parent_id branching."""
 
     memory_type: MemoryType = Field(default=MemoryType.CONVERSATION)
     db_path: str = Field(default="weakagent.sqlite3")
@@ -32,6 +30,10 @@ class ConversationMemory(BaseMemory):
         description="Optional link to runtime SessionMemory.session_id",
     )
     run_id: Optional[str] = None
+    parent_run_id: Optional[str] = Field(
+        default=None,
+        description="When set, new messages stamp parent_run_id (branch metadata)",
+    )
     user_id: Optional[str] = None
     agent_type: Optional[str] = None
     agent_id: Optional[str] = None
@@ -46,6 +48,8 @@ class ConversationMemory(BaseMemory):
                     message_id TEXT UNIQUE NOT NULL,
                     session_id TEXT,
                     run_id TEXT,
+                    parent_id TEXT,
+                    parent_run_id TEXT,
                     user_id TEXT,
                     agent_type TEXT,
                     agent_id TEXT,
@@ -64,6 +68,10 @@ class ConversationMemory(BaseMemory):
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_conversation_message_run_id "
                 "ON conversation_message(run_id)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_conversation_message_parent_id "
+                "ON conversation_message(parent_id)"
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_conversation_message_created_at "
@@ -96,7 +104,14 @@ class ConversationMemory(BaseMemory):
         }
         if not cols:
             return
-        for col in ("run_id", "user_id", "agent_type", "agent_id"):
+        for col in (
+            "run_id",
+            "user_id",
+            "agent_type",
+            "agent_id",
+            "parent_id",
+            "parent_run_id",
+        ):
             if col not in cols:
                 conn.execute(f"ALTER TABLE conversation_message ADD COLUMN {col} TEXT")
 
@@ -117,10 +132,11 @@ class ConversationMemory(BaseMemory):
         agent_id: Optional[str] = None,
         last_n: Optional[int] = None,
         exclude_roles: Optional[Iterable[str]] = None,
+        leaf_id: Optional[str] = None,
     ) -> List[Message]:
         path = str(cls._resolve_db_path(db_path or "weakagent.sqlite3", MemoryType.CONVERSATION))
         query = """
-            SELECT role, content, extra
+            SELECT message_id, parent_id, parent_run_id, run_id, role, content, extra, created_at
             FROM conversation_message
             WHERE 1=1
         """
@@ -143,16 +159,19 @@ class ConversationMemory(BaseMemory):
         if exclude_roles:
             excluded = set(exclude_roles)
             messages = [m for m in messages if m.role not in excluded]
+        if leaf_id:
+            messages = resolve_branch_path(messages, leaf_id)
         if last_n is not None:
             messages = select_last_n_messages_with_integrity(messages, last_n)
         return messages
 
-    def list_messages(self) -> List[Message]:
+    def list_messages(self, *, leaf_id: Optional[str] = None) -> List[Message]:
         return self.fetch_messages(
             db_path=self.db_path,
             session_id=self.session_id,
             run_id=self.run_id,
             agent_id=self.agent_id,
+            leaf_id=leaf_id,
         )
 
     @classmethod
@@ -164,11 +183,20 @@ class ConversationMemory(BaseMemory):
         return conn
 
     def _persist_message(self, message: Message, extra: Optional[Dict[str, Any]] = None) -> None:
-        message_id = f"cmsg_{uuid.uuid4().hex[:16]}"
+        message_id = message.id or f"cmsg_{uuid.uuid4().hex[:16]}"
+        message.id = message_id
+        if message.run_id is None and self.run_id:
+            message.run_id = self.run_id
+        if message.parent_run_id is None and self.parent_run_id:
+            message.parent_run_id = self.parent_run_id
+
         payload: Dict[str, Any] = {
             "name": message.name,
             "tool_call_id": message.tool_call_id,
             "base64_image": bool(message.base64_image),
+            "message_id": message_id,
+            "parent_id": message.parent_id,
+            "parent_run_id": message.parent_run_id,
         }
         if message.tool_calls is not None:
             payload["tool_calls"] = [to_extra_dict(tc) for tc in message.tool_calls]
@@ -181,14 +209,16 @@ class ConversationMemory(BaseMemory):
             conn.execute(
                 """
                 INSERT INTO conversation_message(
-                    message_id, session_id, run_id, user_id, agent_type,
-                    agent_id, role, content, extra, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    message_id, session_id, run_id, parent_id, parent_run_id,
+                    user_id, agent_type, agent_id, role, content, extra, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     message_id,
                     self.session_id,
-                    self.run_id,
+                    message.run_id or self.run_id,
+                    message.parent_id,
+                    message.parent_run_id or self.parent_run_id,
                     self.user_id,
                     self.agent_type,
                     self.agent_id,

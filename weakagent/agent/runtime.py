@@ -7,9 +7,11 @@ from weakagent.agent.base import BaseAgent
 from weakagent.agent.factory import AgentFactory
 from weakagent.agent.run_modes import AgentRunMixin
 from weakagent.llm.llm import LLM
+from weakagent.memory.branch import resolve_branch_path
 from weakagent.memory.conversation import ConversationMemory
 from weakagent.memory.long import LongMemory
 from weakagent.memory.session import SessionMemory
+from weakagent.schemas.agent import AgentState
 from weakagent.utils.logger import logger
 
 
@@ -158,8 +160,9 @@ class AgentRuntime(AgentRunMixin):
         session_id: str,
         last_n: Optional[int] = None,
         force: bool = False,
+        leaf_id: Optional[str] = None,
     ) -> int:
-        """Bind ``session_id`` and hydrate memory from ConversationMemory."""
+        """Bind ``session_id`` and hydrate memory from ConversationMemory (active branch)."""
         agent = self.get(agent_id)
         self.bind_session_id(agent_id, session_id)
 
@@ -178,22 +181,36 @@ class AgentRuntime(AgentRunMixin):
             getattr(sess, "db_path", None) if sess is not None else None
         )
         try:
+            if sess is not None:
+                try:
+                    sess.load_active_leaf()
+                except Exception:
+                    logger.exception("Failed to load active_leaf_id")
+            resolved_leaf = leaf_id or (sess.active_leaf_id if sess is not None else None)
             limit = last_n if last_n is not None and last_n > 0 else None
             messages = ConversationMemory.fetch_messages(
                 db_path=db_path,
                 session_id=session_id,
                 last_n=limit,
                 exclude_roles=("system",),
+                leaf_id=resolved_leaf,
             )
             if not messages:
                 return 0
             short.messages = list(messages)
             if sess is not None:
                 sess.messages = list(messages)
+                tip = messages[-1].id if messages and messages[-1].id else resolved_leaf
+                if tip:
+                    try:
+                        sess.set_active_leaf(tip, run_id=messages[-1].run_id)
+                    except Exception:
+                        sess.active_leaf_id = tip
             logger.info(
-                "Loaded %s message(s) for session_id=%s agent_id=%s",
+                "Loaded %s message(s) for session_id=%s leaf_id=%s agent_id=%s",
                 len(messages),
                 session_id,
+                resolved_leaf,
                 agent_id,
             )
             return len(messages)
@@ -204,6 +221,179 @@ class AgentRuntime(AgentRunMixin):
                 agent_id,
             )
             return 0
+
+    def apply_branch(
+        self,
+        agent_id: str,
+        leaf_id: str,
+        *,
+        session_id: Optional[str] = None,
+    ) -> int:
+        """Set short_memory to the root→leaf path and mark leaf active."""
+        agent = self.get(agent_id)
+        sid = session_id or agent.session_id
+        if not sid:
+            raise ValueError("session_id is required to apply a branch")
+        db_path = getattr(agent.short_memory, "db_path", None)
+        all_msgs = ConversationMemory.fetch_messages(
+            db_path=db_path,
+            session_id=sid,
+            exclude_roles=("system",),
+        )
+        path = resolve_branch_path(all_msgs, leaf_id)
+        agent.short_memory.messages = list(path)
+        if agent.session is not None:
+            agent.session.messages = list(path)
+            tip = path[-1] if path else None
+            try:
+                agent.session.set_active_leaf(
+                    leaf_id,
+                    run_id=tip.run_id if tip else None,
+                )
+            except Exception:
+                agent.session.active_leaf_id = leaf_id
+        self._emit_runtime_event(
+            agent,
+            "agent_branch_activated",
+            {"leaf_id": leaf_id, "path_len": len(path)},
+        )
+        return len(path)
+
+    def _emit_runtime_event(self, agent: BaseAgent, event_type: str, data: dict) -> None:
+        emit = getattr(agent, "_emit_event", None)
+        if callable(emit):
+            emit(event_type, data)
+
+    async def regenerate(
+        self,
+        agent_id: str,
+        *,
+        message_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+        emit_output: bool = False,
+        on_event: Any = None,
+    ) -> str:
+        """Regenerate the assistant reply for the last (or given) turn.
+
+        Keeps the user message, creates a sibling assistant branch under that user.
+        """
+        from weakagent.memory.branch import find_last_user, find_parent_user
+
+        agent = self.get(agent_id)
+        if on_event is not None:
+            agent.on_event = on_event
+        sid = session_id or agent.session_id
+        if not sid:
+            raise ValueError("session_id required for regenerate")
+
+        db_path = getattr(agent.short_memory, "db_path", None)
+        all_msgs = ConversationMemory.fetch_messages(
+            db_path=db_path,
+            session_id=sid,
+            exclude_roles=("system",),
+        )
+        target_id = message_id or (
+            agent.session.active_leaf_id if agent.session is not None else None
+        )
+        if not target_id and all_msgs:
+            target_id = all_msgs[-1].id
+        if not target_id:
+            raise RuntimeError("No message to regenerate from")
+
+        user_msg = find_parent_user(all_msgs, target_id) or find_last_user(all_msgs)
+        if user_msg is None or not user_msg.id:
+            raise RuntimeError("No parent user message found for regenerate")
+
+        path = resolve_branch_path(all_msgs, user_msg.id)
+        agent.short_memory.messages = list(path)
+        if agent.session is not None:
+            agent.session.messages = list(path)
+            try:
+                agent.session.set_active_leaf(user_msg.id, run_id=agent.run_id)
+            except Exception:
+                agent.session.active_leaf_id = user_msg.id
+
+        # Prefer run_id of the discarded assistant tip when available.
+        by_id = {m.id: m for m in all_msgs if m.id}
+        tip = by_id.get(target_id)
+        parent_run = tip.run_id if tip and tip.role != "user" else None
+
+        agent.only_last_result = True
+        agent.state = AgentState.IDLE
+        agent.current_step = 0
+        agent.awaiting_human = False
+        self._emit_runtime_event(
+            agent,
+            "agent_turn_rollback",
+            {"user_message_id": user_msg.id, "from_message_id": target_id},
+        )
+        return await agent.run(
+            request=user_msg.content,
+            reuse_last_user=True,
+            parent_run_id=parent_run,
+        )
+
+    async def edit_user_and_run(
+        self,
+        agent_id: str,
+        *,
+        user_message_id: str,
+        new_text: str,
+        session_id: Optional[str] = None,
+        on_event: Any = None,
+    ) -> str:
+        """Edit a user message (branch) and run a new assistant reply from there."""
+        text = (new_text or "").strip()
+        if not text:
+            raise ValueError("new_text cannot be empty")
+
+        agent = self.get(agent_id)
+        if on_event is not None:
+            agent.on_event = on_event
+        sid = session_id or agent.session_id
+        if not sid:
+            raise ValueError("session_id required for edit_user_and_run")
+
+        db_path = getattr(agent.short_memory, "db_path", None)
+        all_msgs = ConversationMemory.fetch_messages(
+            db_path=db_path,
+            session_id=sid,
+            exclude_roles=("system",),
+        )
+        by_id = {m.id: m for m in all_msgs if m.id}
+        old_user = by_id.get(user_message_id)
+        if old_user is None or old_user.role != "user":
+            raise ValueError(f"user_message_id not found or not a user message: {user_message_id}")
+
+        parent_id = old_user.parent_id
+        prefix = resolve_branch_path(all_msgs, parent_id) if parent_id else []
+        # Ensure we don't include old_user itself when parent_id points into path incorrectly
+        prefix = [m for m in prefix if m.id != old_user.id]
+
+        agent.short_memory.messages = list(prefix)
+        if agent.session is not None:
+            agent.session.messages = list(prefix)
+            tip = prefix[-1].id if prefix and prefix[-1].id else parent_id
+            if tip:
+                try:
+                    agent.session.set_active_leaf(tip)
+                except Exception:
+                    agent.session.active_leaf_id = tip
+
+        agent.only_last_result = True
+        agent.state = AgentState.IDLE
+        agent.current_step = 0
+        agent.awaiting_human = False
+        self._emit_runtime_event(
+            agent,
+            "agent_user_edited",
+            {"old_user_message_id": user_message_id, "parent_id": parent_id},
+        )
+        return await agent.run(
+            request=text,
+            reuse_last_user=False,
+            parent_run_id=old_user.run_id,
+        )
 
     def _prepare_runtime_session(
         self,

@@ -127,6 +127,7 @@ class BaseAgent(BaseModel, ABC):
     _pending_recovery_request: Optional[str] = PrivateAttr(default=None)
     _last_recovery_fingerprint: Optional[str] = PrivateAttr(default=None)
     _recovery_attempt_count: int = PrivateAttr(default=0)
+    _branch_parent_run_id: Optional[str] = PrivateAttr(default=None)
 
     def reset_recovery_budget(self) -> None:
         """Clear recovery dedupe state (call when the user sends a fresh request)."""
@@ -319,8 +320,28 @@ class BaseAgent(BaseModel, ABC):
         except Exception:
             logger.exception("Failed to persist system messages for session_id=%s", session_id)
 
+    def current_leaf_id(self) -> Optional[str]:
+        """Active branch tip: session.active_leaf_id or last short_memory message id."""
+        if self.session is not None and self.session.active_leaf_id:
+            return self.session.active_leaf_id
+        for msg in reversed(self.short_memory.messages):
+            if msg.id:
+                return msg.id
+        return None
+
     def append_message(self, message: Message, *, extra: Optional[Dict[str, Any]] = None) -> None:
         """Append to short memory, conversation log, and in-memory session transcript."""
+        import uuid as _uuid
+
+        if not message.id:
+            message.id = f"cmsg_{_uuid.uuid4().hex[:16]}"
+        if message.parent_id is None:
+            message.parent_id = self.current_leaf_id()
+        if message.run_id is None and self.run_id:
+            message.run_id = self.run_id
+        if message.parent_run_id is None and self._branch_parent_run_id:
+            message.parent_run_id = self._branch_parent_run_id
+
         self.working_memory.add_message(message)
         self.short_memory.add_message(message)
         persist_extra = {
@@ -333,7 +354,27 @@ class BaseAgent(BaseModel, ABC):
         if self.conversation is not None:
             if self.run_id:
                 self.conversation.run_id = self.run_id
+            self.conversation.parent_run_id = self._branch_parent_run_id
             self.conversation.add_message(message, extra=persist_extra)
+        if self.session is not None:
+            self.session.messages.append(message)
+            try:
+                self.session.set_active_leaf(message.id, run_id=self.run_id)
+            except Exception:
+                logger.exception("Failed to update active_leaf_id")
+                self.session.active_leaf_id = message.id
+                self.session.active_run_id = self.run_id
+
+        self._emit_event(
+            "agent_message_persisted",
+            {
+                "id": message.id,
+                "role": str(message.role),
+                "parent_id": message.parent_id,
+                "run_id": message.run_id,
+                "parent_run_id": message.parent_run_id,
+            },
+        )
 
     @asynccontextmanager
     async def state_context(self, new_state: AgentState):
@@ -411,11 +452,16 @@ class BaseAgent(BaseModel, ABC):
         request: Optional[str] = None,
         *,
         only_save_last_result_to_short: Optional[bool] = None,
+        reuse_last_user: bool = False,
+        parent_run_id: Optional[str] = None,
     ) -> str:
         """Execute the agent's main loop asynchronously.
 
         Args:
             request: Optional initial user request to process.
+            reuse_last_user: If True, do not append another user message — used by
+                regenerate / edit-user flows where the user turn is already in memory.
+            parent_run_id: Optional prior run id this run branches from.
 
         Returns:
             A string summarizing the execution results.
@@ -437,10 +483,10 @@ class BaseAgent(BaseModel, ABC):
             self.state = AgentState.IDLE
             # In-memory once-per-session guard; no DB read on later runs.
             self._persist_system_messages()
-        self.request = request
-        
+        self._branch_parent_run_id = parent_run_id
+
         # Prune leftover short_memory before a new run (multi-turn runtime loops).
-        if self.short_memory.messages:
+        if self.short_memory.messages and not reuse_last_user:
             try:
                 if await self.short_memory.prune(llm=self.llm):
                     logger.info(
@@ -451,8 +497,28 @@ class BaseAgent(BaseModel, ABC):
             except Exception as exc:
                 logger.warning("Short memory prune before run failed: %s", exc)
 
-        # record request immediately.
-        self.update_memory("user", self.request)
+        if reuse_last_user:
+            last_user = None
+            for msg in reversed(self.short_memory.messages):
+                if msg.role == "user":
+                    last_user = msg
+                    break
+            if last_user is None:
+                raise RuntimeError("reuse_last_user=True but no user message in short_memory")
+            self.request = request if request is not None else (last_user.content or "")
+            # Keep active leaf on the user so new assistant versions share parent_id=user.id
+            if last_user.id and self.session is not None:
+                try:
+                    self.session.set_active_leaf(last_user.id, run_id=self.run_id)
+                except Exception:
+                    self.session.active_leaf_id = last_user.id
+        else:
+            self.request = request
+            # record request immediately.
+            if self.request is None:
+                raise ValueError("request is required when reuse_last_user=False")
+            self.update_memory("user", self.request)
+
         self.working_memory.clear_without_system_messages()
 
         # New run begins; if we were previously paused, we are now resuming.
@@ -467,8 +533,10 @@ class BaseAgent(BaseModel, ABC):
             {
                 "name": self.name,
                 "max_steps": self.max_steps,
-                "request_len": len(request or ""),
+                "request_len": len(self.request or ""),
                 "run_id": self.run_id,
+                "reuse_last_user": reuse_last_user,
+                "parent_run_id": parent_run_id,
             },
         )
         try:
@@ -501,6 +569,10 @@ class BaseAgent(BaseModel, ABC):
                         logger.warning("Short memory flush failed: %s", e)
 
                     step_result = await self.step()
+                    # Agents like ToolCallAgent set last_result inside act(); ChatAgent
+                    # (and others) only return step text — fill last_result if still empty.
+                    if step_result and not self.last_result:
+                        self.last_result = step_result
                     self._emit_event(
                         "agent_step_end",
                         {
@@ -546,11 +618,11 @@ class BaseAgent(BaseModel, ABC):
                 output = summary_msg.content or ""
                 return output
             if self.only_last_result:
-                output = self.last_result
-                return output
+                return self.last_result or ""
             return output
         
         finally:
+            self._branch_parent_run_id = None
             # Snapshot: merge flushed segments + RAM, or save full short_memory.
             try:
                 self.short_memory.finalize_run_memory(run_id=self.run_id)
