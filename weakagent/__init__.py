@@ -1,6 +1,6 @@
 """WeakAgent: A framework for building agents using LLMs."""
 
-__version__ = "0.1.0"
+__version__ = "0.3.2"
 
 from .llm import LLM, LLMFactory, TokenCounter
 

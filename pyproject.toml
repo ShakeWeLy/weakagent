@@ -5,9 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "weakagent"
 version = "0.3.2"
-description = "fix issues and add tomli dependency."
+description = "Lightweight multi-agent runtime with tools, sessions, and scheduling."
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
     "tomli>=2.0.1; python_version < '3.11'",
     "openai>=2.32.0",
@@ -26,6 +27,31 @@ dependencies = [
     "httpx-sse>=0.4.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/ShakeWeLy/weakagent"
+Repository = "https://github.com/ShakeWeLy/weakagent"
+Issues = "https://github.com/ShakeWeLy/weakagent/issues"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "build>=1.2",
+    "twine>=5.0",
+]
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["weakagent*"]
+
+# CI 只跑不依赖 LLM/API 的单元测试；带 LLM 的脚本留在 test/ 供本地冒烟。
+[tool.pytest.ini_options]
+testpaths = ["test"]
+python_files = ["test_*.py"]
+python_functions = ["test_*"]
+addopts = [
+    "--ignore=test/test_ChatAgent.py",
+    "--ignore=test/test_BriefReActAgent.py",
+    "--ignore=test/test_ToolCallAgent.py",
+    "--ignore=test/tools",
+    "--ignore=test/llm",
+]
