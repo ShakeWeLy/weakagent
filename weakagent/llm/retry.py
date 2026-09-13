@@ -2,19 +2,37 @@
 
 from __future__ import annotations
 
+import logging
+
 from openai import APIError, RateLimitError
-from tenacity import retry, retry_if_exception, stop_after_attempt, wait_random_exponential
+from tenacity import (
+    before_sleep_log,
+    retry,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_random_exponential,
+)
 
 from weakagent.utils.exceptions import TokenLimitExceeded
+from weakagent.utils.logger import get_logger
 
 try:
     from openai import APIConnectionError, APITimeoutError
 except ImportError:  # pragma: no cover - older SDK stubs
     APIConnectionError = APITimeoutError = ()  # type: ignore[misc, assignment]
 
+logger = get_logger(__name__)
+
+# Provider occasionally returns an empty stream/completion; retry these only.
+_EMPTY_LLM_RESPONSE_MARKERS = (
+    "Empty response from streaming LLM",
+    "Empty or invalid response from LLM",
+    "Empty response from streaming tool LLM",
+)
+
 
 def should_retry_llm_call(exc: BaseException) -> bool:
-    """Return True only for transient failures (429, 5xx, connection/timeout).
+    """Return True only for transient failures (429, 5xx, connection/timeout, empty LLM).
 
     Client errors such as 400 Bad Request are not retried — the request will not
     succeed on repeat without changing inputs.
@@ -22,7 +40,8 @@ def should_retry_llm_call(exc: BaseException) -> bool:
     if isinstance(exc, TokenLimitExceeded):
         return False
     if isinstance(exc, ValueError):
-        return False
+        msg = str(exc)
+        return any(marker in msg for marker in _EMPTY_LLM_RESPONSE_MARKERS)
     if isinstance(exc, RateLimitError):
         return True
     if isinstance(exc, APIError):
@@ -41,5 +60,6 @@ LLM_API_RETRY = retry(
     wait=wait_random_exponential(min=1, max=60),
     stop=stop_after_attempt(6),
     retry=retry_if_exception(should_retry_llm_call),
+    before_sleep=before_sleep_log(logger, logging.WARNING),
     reraise=True,
 )
