@@ -13,7 +13,7 @@ from weakagent.prompt.toolcall import NEXT_STEP_PROMPT, SYSTEM_PROMPT
 from weakagent.schemas.tool import TOOL_CHOICE_TYPE, ToolCall, ToolChoice
 from weakagent.schemas.agent import AgentState
 from weakagent.schemas.message import Message
-from weakagent.tools import ToolCollection, Terminate, WebSearch
+from weakagent.tools import BashTool, ToolCollection, Terminate, WebSearch
 from weakagent.tools.special_tool.ask_human import AskHumanTool
 from weakagent.tools.base import BaseTool
 from weakagent.tools.mcp import create_mcp_tools
@@ -41,8 +41,9 @@ class ToolCallAgent(ReActAgent):
         WebSearch(),
         AskHumanTool(),
         Terminate(),
-        ListToolsTool(),
-        HotReloadTool(),
+        # ListToolsTool(),
+        # HotReloadTool(),
+        BashTool(),
     )
     tool_choices: TOOL_CHOICE_TYPE = ToolChoice.AUTO  # type: ignore
     special_tool_names: List[str] = Field(
@@ -71,8 +72,11 @@ class ToolCallAgent(ReActAgent):
         """Process current state and decide next actions using tools"""
         # 把 NEXT_STEP_PROMPT 改成“仅作为本轮推理的临时消息传给 LLM，不写入 memory”，这样终端里的 Memory Trace 就不会再出现那条伪造的 user 消息。
         request_messages = list(self.messages)
-        if self.next_step_prompt:
-            request_messages.append(Message.user_message(self.next_step_prompt.format(task=self.request)))
+        if self.use_next_step_prompt:
+            if self.next_step_prompt:
+                request_messages.append(Message.user_message(self.next_step_prompt.format(task=self.request)))
+        else:
+            pass  # not use next step prompt
 
         try:
             # Get response with tool options

@@ -26,6 +26,9 @@ class ReActAgent(BaseAgent, ABC):
     max_steps: int = Field(default=10, description="Maximum steps before termination")
     current_step: int = Field(default=0, description="Current step in execution")
 
+    # Optional
+    use_next_step_prompt: bool = Field(default=True, description="Whether to use next step prompt")
+
     @abstractmethod
     async def think(self) -> bool:
         """Process current state and decide next action"""

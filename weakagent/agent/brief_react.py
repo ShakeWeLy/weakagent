@@ -36,12 +36,15 @@ class BriefReActAgent(ToolCallAgent):
     act_system_prompt: str = ACT_SYSTEM_PROMPT
     act_next_step_prompt: str = ACT_NEXT_STEP_PROMPT
 
+    # Optional
     brief_hink_message_proccess : BriefMessageProccess = Field(default=BriefMessageProccess.NONE)
+    use_think_next_step_prompt: bool = Field(default=True, description="Whether to use think next step prompt")
+    use_act_next_step_prompt: bool = Field(default=True, description="Whether to use act next step prompt")
 
     async def think(self) -> bool:
         # get a brief think
         request_messages = list(self.messages)
-        if self.think_next_step_prompt:
+        if self.use_next_step_prompt and self.use_think_next_step_prompt and self.think_next_step_prompt:
             request_messages.append(Message.user_message(self.think_next_step_prompt.format(task=self.request)))
         
         try:
@@ -51,10 +54,9 @@ class BriefReActAgent(ToolCallAgent):
                 temperature=0.0,
                 verbose=self.verbose,
             )
-
-            logger.info(f"Brief think content: {content}")
-            logger.info(f"Brief think reasoning content: {self.llm.last_reasoning_content}")
             if content or self.llm.last_reasoning_content:
+                logger.info(f"💡 Brief think reasoning content: {self.llm.last_reasoning_content}")
+                logger.info(f"✨ Brief think content: {content}")
                 self._emit_event(
                     "agent_thought",
                     {
@@ -74,7 +76,6 @@ class BriefReActAgent(ToolCallAgent):
             else:
                 raise ValueError(f"Invalid brief_hink_message_proccess: {self.brief_hink_message_proccess}")
 
-            # self.act_next_step_prompt = content
         except ValueError:
             raise
         except Exception as e:
@@ -85,11 +86,12 @@ class BriefReActAgent(ToolCallAgent):
 
         # request_messages just use to llm ask, but will not add to memory
         request_messages = list(self.messages)
-        # if self.act_next_step_prompt:
-        #     request_messages.append(Message.user_message(self.act_next_step_prompt))
         if content:
-            request_messages.append(Message.assistant_message(self.act_next_step_prompt))
-        request_messages.append(Message.user_message(self.act_next_step_prompt))
+            request_messages.append(Message.assistant_message(content))
+        if self.use_next_step_prompt and self.use_act_next_step_prompt and self.act_next_step_prompt:
+            request_messages.append(Message.user_message(self.act_next_step_prompt))
+        else:
+            pass  # not use next step prompt
         try:
             # Get response with tool options
             response = await self.llm.ask_tool(
