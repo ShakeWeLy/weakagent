@@ -22,6 +22,7 @@ from openai import (
 )
 from openai.types.chat import ChatCompletion, ChatCompletionMessage
 from weakagent.llm.retry import LLM_API_RETRY
+from .log_store import log_llm_call
 
 from weakagent.config.settings import LLMSettings, config
 from .token_counter import TokenCounter
@@ -85,6 +86,7 @@ class LLM:
             use_max_completion_tokens=use_max_completion_tokens,
             enable_think=enable_think,
         )
+        self.config_name = config_name
         self.model = llm_config.model
         self.max_tokens = llm_config.max_tokens
         self.temperature = llm_config.temperature
@@ -188,6 +190,45 @@ class LLM:
         if not overrides:
             return base
         return base.model_copy(update=overrides)
+
+    def _log_llm_io(
+        self,
+        input_messages: Any,
+        output_content: Any,
+        *,
+        stream: bool = False,
+        reasoning_content: Optional[str] = None,
+        tool_calls: Any = None,
+        input_tokens: Optional[int] = None,
+        completion_tokens: Optional[int] = None,
+        duration_ms: Optional[float] = None,
+        error: Optional[str] = None,
+        caller: Optional[str] = None,
+    ) -> None:
+        """非阻塞落库：记录本轮输入 messages 与模型返回（或错误）。
+
+        Args:
+            input_messages: 发给模型的 messages。
+            output_content: 成功时的返回正文；失败时可传 None。
+            stream / reasoning_content / tool_calls: 调用形态与扩展字段。
+            input_tokens / completion_tokens / duration_ms: 用量与耗时。
+            error: 失败摘要；成功为 None。
+            caller: 可选；默认自动解析真实调用栈。
+        """
+        log_llm_call(
+            input_messages=input_messages,
+            output_content=output_content,
+            model=self.model,
+            config_name=getattr(self, "config_name", None),
+            caller=caller if caller is not None else get_real_caller(),
+            stream=stream,
+            reasoning_content=reasoning_content,
+            tool_calls=tool_calls,
+            input_tokens=input_tokens,
+            completion_tokens=completion_tokens,
+            duration_ms=duration_ms,
+            error=error,
+        )
 
     @property
     def last_reasoning_content(self) -> Optional[str]:
@@ -429,6 +470,8 @@ class LLM:
         Note:
             多模态由配置项 ``supports_images`` 控制，不再按模型名列表判断。
         """
+        _start_ts = time.perf_counter()
+        input_tokens: Optional[int] = None
         try:
             supports_images = self.supports_images
             self._last_reasoning_content = None
@@ -479,7 +522,17 @@ class LLM:
                 )
 
                 self._last_reasoning_content = _extract_reasoning_content(msg)
-                return msg.content or ""
+                content_out = msg.content or ""
+                self._log_llm_io(
+                    messages,
+                    content_out,
+                    stream=False,
+                    reasoning_content=self._last_reasoning_content,
+                    input_tokens=input_tokens,
+                    completion_tokens=getattr(response.usage, "completion_tokens", None),
+                    duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                )
+                return content_out
 
             # Streaming request, For streaming, update estimated token count before making the request
             self.update_token_count(input_tokens)
@@ -564,13 +617,37 @@ class LLM:
                 },
                 on_event=on_event,
             )
+            self._log_llm_io(
+                messages,
+                full_response,
+                stream=True,
+                reasoning_content=self._last_reasoning_content,
+                input_tokens=input_tokens,
+                completion_tokens=completion_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+            )
             return full_response
 
-        except TokenLimitExceeded:
-            # Re-raise token limit errors without logging
+        except TokenLimitExceeded as e:
+            self._log_llm_io(
+                messages,
+                None,
+                stream=stream,
+                input_tokens=input_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                error=f"TokenLimitExceeded: {e}",
+            )
             raise
-        except ValueError:
+        except ValueError as ve:
             logger.exception(f"Validation error")
+            self._log_llm_io(
+                messages,
+                None,
+                stream=stream,
+                input_tokens=input_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                error=f"ValueError: {ve}",
+            )
             self._emit_event(
                 "llm_error",
                 {"kind": "ValueError"},
@@ -585,14 +662,30 @@ class LLM:
                 logger.error("Rate limit exceeded. Consider increasing retry attempts.")
             elif isinstance(oe, APIError):
                 logger.error(f"API error: {oe}")
+            self._log_llm_io(
+                messages,
+                None,
+                stream=stream,
+                input_tokens=input_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                error=f"{oe.__class__.__name__}: {oe}",
+            )
             self._emit_event(
                 "llm_error",
                 {"kind": "OpenAIError", "error_type": oe.__class__.__name__},
                 on_event=on_event,
             )
             raise
-        except Exception:
+        except Exception as e:
             logger.exception(f"Unexpected error in ask")
+            self._log_llm_io(
+                messages,
+                None,
+                stream=stream,
+                input_tokens=input_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                error=f"{e.__class__.__name__}: {e}",
+            )
             self._emit_event(
                 "llm_error",
                 {"kind": "Exception"},
@@ -632,6 +725,9 @@ class LLM:
             OpenAIError: If API call fails after retries
             Exception: For unexpected errors
         """
+        _start_ts = time.perf_counter()
+        input_tokens: Optional[int] = None
+        all_messages: Any = messages
         try:
             if not self.supports_images:
                 raise ModelCapabilityError(
@@ -719,7 +815,17 @@ class LLM:
 
                 self.update_token_count(response.usage.prompt_tokens)
                 self._last_reasoning_content = _extract_reasoning_content(msg)
-                return msg.content or ""
+                content_out = msg.content or ""
+                self._log_llm_io(
+                    all_messages,
+                    content_out,
+                    stream=False,
+                    reasoning_content=self._last_reasoning_content,
+                    input_tokens=input_tokens,
+                    completion_tokens=getattr(response.usage, "completion_tokens", None),
+                    duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                )
+                return content_out
 
             # Handle streaming request
             self.update_token_count(input_tokens)
@@ -795,14 +901,46 @@ class LLM:
                 },
                 on_event=on_event,
             )
+            self._log_llm_io(
+                all_messages,
+                full_response,
+                stream=True,
+                reasoning_content=self._last_reasoning_content,
+                input_tokens=input_tokens,
+                completion_tokens=completion_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+            )
             return full_response
 
-        except TokenLimitExceeded:
+        except TokenLimitExceeded as e:
+            self._log_llm_io(
+                all_messages,
+                None,
+                stream=stream,
+                input_tokens=input_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                error=f"TokenLimitExceeded: {e}",
+            )
             raise
-        except ModelCapabilityError:
+        except ModelCapabilityError as e:
+            self._log_llm_io(
+                all_messages,
+                None,
+                stream=stream,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                error=f"ModelCapabilityError: {e}",
+            )
             raise
         except ValueError as ve:
             logger.error(f"Validation error in ask_with_images: {ve}")
+            self._log_llm_io(
+                all_messages,
+                None,
+                stream=stream,
+                input_tokens=input_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                error=f"ValueError: {ve}",
+            )
             raise
         except OpenAIError as oe:
             logger.error(f"OpenAI API error: {oe}")
@@ -812,9 +950,25 @@ class LLM:
                 logger.error("Rate limit exceeded. Consider increasing retry attempts.")
             elif isinstance(oe, APIError):
                 logger.error(f"API error: {oe}")
+            self._log_llm_io(
+                all_messages,
+                None,
+                stream=stream,
+                input_tokens=input_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                error=f"{oe.__class__.__name__}: {oe}",
+            )
             raise
         except Exception as e:
             logger.error(f"Unexpected error in ask_with_images: {e}")
+            self._log_llm_io(
+                all_messages,
+                None,
+                stream=stream,
+                input_tokens=input_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                error=f"{e.__class__.__name__}: {e}",
+            )
             raise
 
     @LLM_API_RETRY
@@ -850,6 +1004,8 @@ class LLM:
             OpenAIError: If API call fails after retries
             Exception: For unexpected errors
         """
+        _start_ts = time.perf_counter()
+        input_tokens: Optional[int] = None
         try:
             # Validate tool_choice
             if tool_choice not in TOOL_CHOICE_VALUES:
@@ -934,13 +1090,39 @@ class LLM:
                 response.choices[0].message
             )
 
+            content_out = response.choices[0].message.content or ""
+            self._log_llm_io(
+                messages,
+                content_out,
+                stream=False,
+                reasoning_content=self._last_reasoning_content,
+                tool_calls=getattr(response.choices[0].message, "tool_calls", None),
+                input_tokens=input_tokens,
+                completion_tokens=getattr(response.usage, "completion_tokens", None),
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+            )
             return response.choices[0].message
 
-        except TokenLimitExceeded:
-            # Re-raise token limit errors without logging
+        except TokenLimitExceeded as e:
+            self._log_llm_io(
+                messages,
+                None,
+                stream=False,
+                input_tokens=input_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                error=f"TokenLimitExceeded: {e}",
+            )
             raise
         except ValueError as ve:
             logger.error(f"Validation error in ask_tool: {ve}")
+            self._log_llm_io(
+                messages,
+                None,
+                stream=False,
+                input_tokens=input_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                error=f"ValueError: {ve}",
+            )
             raise
         except OpenAIError as oe:
             logger.error(f"OpenAI API error: {oe}")
@@ -950,9 +1132,25 @@ class LLM:
                 logger.error("Rate limit exceeded. Consider increasing retry attempts.")
             elif isinstance(oe, APIError):
                 logger.error(f"API error: {oe}")
+            self._log_llm_io(
+                messages,
+                None,
+                stream=False,
+                input_tokens=input_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                error=f"{oe.__class__.__name__}: {oe}",
+            )
             raise
         except Exception as e:
             logger.error(f"Unexpected error in ask_tool: {e}")
+            self._log_llm_io(
+                messages,
+                None,
+                stream=False,
+                input_tokens=input_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                error=f"{e.__class__.__name__}: {e}",
+            )
             raise
 
     @LLM_API_RETRY
@@ -992,6 +1190,8 @@ class LLM:
             OpenAIError: If API call fails after retries
             Exception: For unexpected errors
         """
+        _start_ts = time.perf_counter()
+        input_tokens: Optional[int] = None
         try:
             if tool_choice not in TOOL_CHOICE_VALUES:
                 raise ValueError(f"Invalid tool_choice: {tool_choice}")
@@ -1199,12 +1399,38 @@ class LLM:
                 },
                 on_event=on_event,
             )
+            self._log_llm_io(
+                messages,
+                full_response,
+                stream=True,
+                reasoning_content=self._last_reasoning_content,
+                tool_calls=tool_calls,
+                input_tokens=input_tokens,
+                completion_tokens=completion_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+            )
             return full_response, tool_calls
 
-        except TokenLimitExceeded:
+        except TokenLimitExceeded as e:
+            self._log_llm_io(
+                messages,
+                None,
+                stream=True,
+                input_tokens=input_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                error=f"TokenLimitExceeded: {e}",
+            )
             raise
         except ValueError as ve:
             logger.error(f"Validation error in ask_tool_stream: {ve}")
+            self._log_llm_io(
+                messages,
+                None,
+                stream=True,
+                input_tokens=input_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                error=f"ValueError: {ve}",
+            )
             raise
         except OpenAIError as oe:
             logger.error(f"OpenAI API error: {oe}")
@@ -1214,9 +1440,25 @@ class LLM:
                 logger.error("Rate limit exceeded. Consider increasing retry attempts.")
             elif isinstance(oe, APIError):
                 logger.error(f"API error: {oe}")
+            self._log_llm_io(
+                messages,
+                None,
+                stream=True,
+                input_tokens=input_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                error=f"{oe.__class__.__name__}: {oe}",
+            )
             raise
         except Exception as e:
             logger.error(f"Unexpected error in ask_tool_stream: {e}")
+            self._log_llm_io(
+                messages,
+                None,
+                stream=True,
+                input_tokens=input_tokens,
+                duration_ms=(time.perf_counter() - _start_ts) * 1000.0,
+                error=f"{e.__class__.__name__}: {e}",
+            )
             raise
 
 
