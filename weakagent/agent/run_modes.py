@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Optional
+import signal
+import sys
+import time
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Callable, Iterator, Optional
 
 from weakagent.adapters.input import BaseInputSource, CLIInput
 from weakagent.adapters.output import BaseOutputSource, CLIOutput
@@ -13,6 +17,46 @@ from weakagent.utils.run_errors import format_run_error, is_recovery_request
 
 if TYPE_CHECKING:
     from weakagent.agent.runtime import AgentRuntime
+
+
+@contextmanager
+def _sigint_handler(handler: Callable[[], None]) -> Iterator[None]:
+    """Install a Ctrl+C handler that cancels the current turn, not the process.
+
+    Prefers ``loop.add_signal_handler`` (Unix). Falls back to ``signal.signal``
+    where asyncio signal handlers are unavailable (e.g. main-thread Windows).
+    """
+    loop = asyncio.get_running_loop()
+    previous = signal.getsignal(signal.SIGINT)
+    used_asyncio_handler = False
+
+    def _wrapped() -> None:
+        try:
+            handler()
+        except Exception:
+            logger.exception("SIGINT handler failed")
+
+    try:
+        try:
+            loop.add_signal_handler(signal.SIGINT, _wrapped)
+            used_asyncio_handler = True
+        except (NotImplementedError, RuntimeError, ValueError):
+            # Windows / non-main thread: use stdlib signal hook.
+            def _sync_handler(signum, frame) -> None:  # noqa: ARG001
+                loop.call_soon_threadsafe(_wrapped)
+
+            signal.signal(signal.SIGINT, _sync_handler)
+        yield
+    finally:
+        if used_asyncio_handler:
+            try:
+                loop.remove_signal_handler(signal.SIGINT)
+            except (NotImplementedError, RuntimeError, ValueError):
+                pass
+        try:
+            signal.signal(signal.SIGINT, previous)
+        except Exception:
+            pass
 
 
 class AgentRunMixin:
@@ -164,59 +208,122 @@ class AgentRunMixin:
         load_last_session: bool = True,
         last_session_messages: int = 10,
     ):
-        """Interactive loop: read via input_source until exit/quit/q."""
+        """Interactive loop: read via input_source until exit/quit/q.
+
+        Ctrl+C behavior:
+        - During an agent turn: cancel that turn only, then return to the prompt.
+        - At the prompt: soft-interrupt (re-prompt). Twice within 1.5s exits the loop.
+        """
         self._prepare_runtime_session(
             agent_id,
             load_session_id=load_session_id,
             load_last_session=load_last_session,
             last_session_messages=last_session_messages,
         )
-        inp = input_source or CLIInput()
+        idle_interrupt = asyncio.Event()
+        # Wire interrupt event into CLIInput when caller did not supply a custom source.
+        if input_source is None:
+            inp: BaseInputSource = CLIInput(interrupt_event=idle_interrupt)
+        else:
+            inp = input_source
+            if isinstance(inp, CLIInput) and inp.interrupt_event is None:
+                inp.interrupt_event = idle_interrupt
         out = output_source or CLIOutput()
         pending: Optional[str] = request
-        try:
-            while True:
-                if pending is not None:
-                    current = pending
-                    pending = None
-                else:
-                    try:
-                        current = await inp.read()
-                    except UnicodeDecodeError as exc:
-                        # Bad terminal encoding should not tear down the whole loop.
-                        logger.warning("Ignoring unreadable CLI input: %s", exc)
-                        if hasattr(out, "dispatch"):
-                            out.dispatch(
-                                "[warn] input encoding error — please retype "
-                                "(prefer UTF-8 terminal / export LANG=en_US.UTF-8)"
-                            )
-                        continue
-                logger.debug(f"User request: {current}")
+        current_turn: Optional[asyncio.Task] = None
+        last_idle_interrupt_at = 0.0
+        pending_exit = asyncio.Event()
 
-                if not (current or "").strip():
-                    continue
-                if current.lower() in {"exit", "quit", "q"}:
-                    break
-                if not is_recovery_request(current):
-                    self.get(agent_id).reset_recovery_budget()
-                _, recovery = await self._run_agent_turn(
-                    agent_id,
-                    current,
-                    emit_output=True,
-                    output_source=out,
-                )
-                if recovery:
-                    logger.info(
-                        "Scheduling recovery turn for agent_id=%s (len=%s)",
-                        agent_id,
-                        len(recovery),
+        def _on_sigint() -> None:
+            nonlocal last_idle_interrupt_at
+            turn = current_turn
+            if turn is not None and not turn.done():
+                turn.cancel()
+                sys.stdout.write("\n[interrupted] cancelling current request...\n")
+                sys.stdout.flush()
+                return
+            now = time.monotonic()
+            if now - last_idle_interrupt_at < 1.5:
+                # Second Ctrl+C at prompt → exit the interactive loop.
+                idle_interrupt.set()
+                pending_exit.set()
+                sys.stdout.write("\n(exiting)\n")
+                sys.stdout.flush()
+                return
+            last_idle_interrupt_at = now
+            idle_interrupt.set()
+            sys.stdout.write(
+                "\n(interrupted — press Ctrl+C again to exit, or type exit)\n"
+            )
+            sys.stdout.flush()
+
+        with _sigint_handler(_on_sigint):
+            try:
+                while True:
+                    if pending_exit.is_set():
+                        break
+                    if pending is not None:
+                        current = pending
+                        pending = None
+                    else:
+                        try:
+                            current = await inp.read()
+                        except UnicodeDecodeError as exc:
+                            # Bad terminal encoding should not tear down the whole loop.
+                            logger.warning("Ignoring unreadable CLI input: %s", exc)
+                            if hasattr(out, "dispatch"):
+                                out.dispatch(
+                                    "[warn] input encoding error — please retype "
+                                    "(prefer UTF-8 terminal / export LANG=en_US.UTF-8)"
+                                )
+                            continue
+                        if pending_exit.is_set():
+                            break
+                    logger.debug(f"User request: {current}")
+
+                    if not (current or "").strip():
+                        continue
+                    if current.lower() in {"exit", "quit", "q"}:
+                        break
+                    if not is_recovery_request(current):
+                        self.get(agent_id).reset_recovery_budget()
+
+                    current_turn = asyncio.create_task(
+                        self._run_agent_turn(
+                            agent_id,
+                            current,
+                            emit_output=True,
+                            output_source=out,
+                        ),
+                        name=f"turn-{agent_id}",
                     )
-                    pending = recovery
-        finally:
-            await self._finalize_runtime_session(agent_id)
-            await self._finalize_long_memory(agent_id)
-            await self.cleanup(agent_id)
-            logger.info("Cleanup complete.")
+                    try:
+                        _, recovery = await current_turn
+                    except asyncio.CancelledError:
+                        # Distinguish turn cancel (Ctrl+C) from whole-loop cancel.
+                        if current_turn.cancelled():
+                            self._reset_agent_run_state(agent_id)
+                            out.dispatch(
+                                "[interrupted] current request cancelled — back at You>"
+                            )
+                            recovery = None
+                        else:
+                            raise
+                    finally:
+                        current_turn = None
+
+                    if recovery:
+                        logger.info(
+                            "Scheduling recovery turn for agent_id=%s (len=%s)",
+                            agent_id,
+                            len(recovery),
+                        )
+                        pending = recovery
+            finally:
+                await self._finalize_runtime_session(agent_id)
+                await self._finalize_long_memory(agent_id)
+                await self.cleanup(agent_id)
+                logger.info("Cleanup complete.")
 
     # =============== queue mode ===============
     # Producer: put_request() at any time (main thread, scheduler, stdin, HTTP, ...).

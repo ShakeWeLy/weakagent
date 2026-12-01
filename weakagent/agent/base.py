@@ -413,7 +413,8 @@ class BaseAgent(BaseModel, ABC):
             self.state = AgentState.ERROR  # Transition to ERROR on failure
             raise e
         finally:
-            self.state = previous_state  # Revert to previous state
+            # Always restore (including CancelledError from Ctrl+C turn cancel).
+            self.state = previous_state
 
     def update_memory(
         self,

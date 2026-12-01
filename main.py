@@ -22,7 +22,6 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from weakagent.adapters.input import CLIInput
 from weakagent.adapters.output import CLIOutput
 from weakagent.agent import AgentRuntime
 from weakagent.llm.llm import LLM
@@ -49,12 +48,14 @@ async def run_interactive_loop(
         use_long_memory=False,
     )
 
-    print("=== ToolCallAgent (type exit / quit / q to end) ===\n")
+    print("=== ToolCallAgent ===")
+    print("  exit / quit / q  — leave")
+    print("  Ctrl+C           — cancel current request (twice at prompt to exit)\n")
     try:
+        # CLIInput is created inside run_loop with interrupt wiring when omitted.
         await runtime.run_loop(
             agent_id,
             request=first_request,
-            input_source=CLIInput(),
             output_source=CLIOutput(),
             load_last_session=load_last_session,
             last_session_messages=last_session_messages,
