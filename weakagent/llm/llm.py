@@ -12,7 +12,7 @@ import time
 import uuid
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
 
-import tiktoken
+from .tokenizer import get_tokenizer
 from openai import (
     APIError,
     AsyncOpenAI,
@@ -109,12 +109,8 @@ class LLM:
             else None
         )
 
-        # Initialize tokenizer
-        try:
-            self.tokenizer = tiktoken.encoding_for_model(self.model)
-        except KeyError:
-            # If the model is not in tiktoken's presets, use cl100k_base as default
-            self.tokenizer = tiktoken.get_encoding("cl100k_base")
+        # Initialize tokenizer (tiktoken optional; pure-Python fallback otherwise)
+        self.tokenizer = get_tokenizer(self.model)
 
         self.client = AsyncOpenAI(api_key=self.api_key, base_url=self.base_url)
 
