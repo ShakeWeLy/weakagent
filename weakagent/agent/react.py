@@ -27,7 +27,7 @@ class ReActAgent(BaseAgent, ABC):
     current_step: int = Field(default=0, description="Current step in execution")
 
     # Optional
-    use_next_step_prompt: bool = Field(default=True, description="Whether to use next step prompt")
+    use_next_step_prompt: bool = Field(default=False, description="Whether to use next step prompt")
 
     @abstractmethod
     async def think(self) -> bool:

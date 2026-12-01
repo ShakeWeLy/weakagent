@@ -433,6 +433,22 @@ class LLM:
 
         return formatted_messages
 
+    def _print_last_message_preview(self, msgs):
+        # Force print model name + first 20 chars of the last message before each request.
+        try:
+            last = msgs[-1] if msgs else None
+            content = last.get('content') if isinstance(last, dict) else getattr(last, 'content', None)
+            if isinstance(content, list):
+                parts = []
+                for item in content:
+                    parts.append(str(item.get('text') or '') if isinstance(item, dict) else str(item))
+                content = ' '.join(parts)
+            preview = str(content or '').replace(chr(10), ' ').replace(chr(13), ' ')[:30]
+        except Exception:
+            preview = 'preview-error'
+        print("[LLM] " + self.model + ' ' + preview, flush=True)
+
+
     @LLM_API_RETRY
     async def ask(
         self,
@@ -504,6 +520,7 @@ class LLM:
             if not stream:
                 # Non-streaming request
                 self._apply_enable_think_extra_body(params)
+                self._print_last_message_preview(messages)
                 response = await self.client.chat.completions.create(
                     **params, stream=False
                 )
@@ -537,6 +554,7 @@ class LLM:
                 logger.info(f"[VERBOSE] caller={get_real_caller()} model={self.model} messages={messages}")
             
             self._apply_enable_think_extra_body(params)
+            self._print_last_message_preview(messages)
             response = await self.client.chat.completions.create(**params, stream=True)
 
             collected_messages = []
@@ -803,6 +821,7 @@ class LLM:
             # Handle non-streaming request
             if not stream:
                 self._apply_enable_think_extra_body(params)
+                self._print_last_message_preview(all_messages)
                 response = await self.client.chat.completions.create(**params)
 
                 msg = response.choices[0].message if response.choices else None
@@ -826,6 +845,7 @@ class LLM:
             # Handle streaming request
             self.update_token_count(input_tokens)
             self._apply_enable_think_extra_body(params)
+            self._print_last_message_preview(all_messages)
             response = await self.client.chat.completions.create(**params)
 
             print("-"*20)
@@ -1065,6 +1085,7 @@ class LLM:
 
             params["stream"] = False  # Always use non-streaming for tool requests
             self._apply_enable_think_extra_body(params)
+            self._print_last_message_preview(messages)
             response: ChatCompletion = await self.client.chat.completions.create(
                 **params
             )
@@ -1243,6 +1264,7 @@ class LLM:
 
             self.update_token_count(input_tokens)
             self._apply_enable_think_extra_body(params)
+            self._print_last_message_preview(messages)
             response = await self.client.chat.completions.create(**params)
 
             print("-" * 20)
