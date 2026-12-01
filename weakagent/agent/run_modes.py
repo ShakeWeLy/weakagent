@@ -180,7 +180,17 @@ class AgentRunMixin:
                     current = pending
                     pending = None
                 else:
-                    current = await inp.read()
+                    try:
+                        current = await inp.read()
+                    except UnicodeDecodeError as exc:
+                        # Bad terminal encoding should not tear down the whole loop.
+                        logger.warning("Ignoring unreadable CLI input: %s", exc)
+                        if hasattr(out, "dispatch"):
+                            out.dispatch(
+                                "[warn] input encoding error — please retype "
+                                "(prefer UTF-8 terminal / export LANG=en_US.UTF-8)"
+                            )
+                        continue
                 logger.debug(f"User request: {current}")
 
                 if not (current or "").strip():
