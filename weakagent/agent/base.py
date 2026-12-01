@@ -86,6 +86,16 @@ class BaseAgent(BaseModel, ABC):
         default=None,
         description="Long-term user memory formatted for system prompt injection",
     )
+    # Runtime cache for the LongMemory store (tools/runtime may attach even when
+    # use_long_memory is False and prompt injection is skipped).
+    runtime_long_memory: Optional[LongMemory] = Field(
+        default=None,
+        description="Shared LongMemory handle for runtime/tool access",
+    )
+    long_memory_message: Optional[Message] = Field(
+        default=None,
+        description="Cached system message injected from long-term memory context",
+    )
 
     # IDs
     user_id: Optional[str] = Field(
@@ -211,10 +221,13 @@ class BaseAgent(BaseModel, ABC):
                     self.long_memory = LongMemory(user_id=self.user_id)
                 else:
                     self.long_memory.user_id = self.user_id
+                # Keep runtime cache on the same store used for prompt injection.
+                self.runtime_long_memory = self.long_memory
                 self.long_memory.load_for_user(self.user_id)
                 ctx = self.long_memory.to_system_context()
                 if ctx:
-                    self.system_messages.append(self.long_memory.message)
+                    self.long_memory_message = self.long_memory.message
+                    self.system_messages.append(self.long_memory_message)
 
             # add skills prompt
             if self.skills_enabled:

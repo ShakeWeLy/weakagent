@@ -188,7 +188,8 @@ Now analyze the conversation history and extract reusable skills and workflows.
 """
 
 def load_long_memory_summary_system_prompt() -> str:
-    return f"""
+    # Plain string: JSON braces must not go through f-string formatting.
+    return """
 You are a Long-Term Memory Extractor for an AI Agent.
 
 Your task:

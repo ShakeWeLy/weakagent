@@ -73,10 +73,15 @@ class AgentRuntime(AgentRunMixin):
 
     @staticmethod
     def _agent_long_memory(agent: BaseAgent) -> LongMemory:
+        """Return the shared LongMemory store, creating/caching it on the agent."""
         mem = getattr(agent, "runtime_long_memory", None)
         if not isinstance(mem, LongMemory):
-            mem = LongMemory()
+            # Prefer the prompt-injection store when already initialized.
+            existing = getattr(agent, "long_memory", None)
+            mem = existing if isinstance(existing, LongMemory) else LongMemory()
             agent.runtime_long_memory = mem
+            if agent.long_memory is None:
+                agent.long_memory = mem
         return mem
 
     def register(

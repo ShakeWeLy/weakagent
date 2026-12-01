@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 
 # Max auto-recovery turns per identical error fingerprint within one user turn chain.
-MAX_RECOVERY_PER_FINGERPRINT = 2
+# 0 = fail fast: do not inject another LLM turn after an API/run error.
+MAX_RECOVERY_PER_FINGERPRINT = 0
 
 RECOVERY_REQUEST_PREFIX = "[Runtime error from previous turn — auto-injected]"
 

@@ -12,12 +12,23 @@ if TYPE_CHECKING:
 
 
 def _long_memory_for_agent(agent: BaseAgent) -> Tuple[LongMemory, Optional[str]]:
-    """Return runtime long-memory store and user_id for the executing agent."""
+    """Return runtime long-memory store and user_id for the executing agent.
+
+    Prefers ``runtime_long_memory``, then ``long_memory``, otherwise creates a
+    new store and caches it on the agent for subsequent tool/runtime calls.
+    """
     user_id = getattr(agent, "user_id", None)
     mem = getattr(agent, "runtime_long_memory", None)
     if not isinstance(mem, LongMemory):
-        mem = LongMemory(user_id=user_id)
+        existing = getattr(agent, "long_memory", None)
+        mem = (
+            existing
+            if isinstance(existing, LongMemory)
+            else LongMemory(user_id=user_id)
+        )
         agent.runtime_long_memory = mem
+        if getattr(agent, "long_memory", None) is None:
+            agent.long_memory = mem
     elif user_id:
         mem.user_id = user_id
         if not mem.entries:

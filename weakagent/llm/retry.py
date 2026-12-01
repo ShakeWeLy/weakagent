@@ -56,9 +56,11 @@ def should_retry_llm_call(exc: BaseException) -> bool:
     return False
 
 
+# Keep retries short: transient blips get one quick retry, then fail fast so the
+# agent can terminate instead of hanging on a dead API.
 LLM_API_RETRY = retry(
-    wait=wait_random_exponential(min=1, max=60),
-    stop=stop_after_attempt(6),
+    wait=wait_random_exponential(min=1, max=8),
+    stop=stop_after_attempt(2),
     retry=retry_if_exception(should_retry_llm_call),
     before_sleep=before_sleep_log(logger, logging.WARNING),
     reraise=True,
