@@ -12,9 +12,7 @@ class ResearchAgent(BriefReActAgent):
     description: str = "A research agent that can search the web for information."
 
     think_system_prompt: str = THINK_SYSTEM_PROMPT
-    # think_next_step_prompt: str = THINK_NEXT_STEP_PROMPT  # use default
     act_system_prompt: str = ACT_SYSTEM_PROMPT
-    # act_next_step_prompt: str = ACT_NEXT_STEP_PROMPT  # use default
 
     available_tools: ToolCollection = ToolCollection(
         WebSearch(), Terminate())

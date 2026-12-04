@@ -5,7 +5,7 @@ from pydantic import Field
 from weakagent.agent.toolcall import ToolCallAgent
 from weakagent.agent.llm_errors import handle_llm_think_error
 from weakagent.utils.logger import get_logger
-from weakagent.prompt.brief_react import THINK_NEXT_STEP_PROMPT, THINK_SYSTEM_PROMPT, ACT_NEXT_STEP_PROMPT, ACT_SYSTEM_PROMPT
+from weakagent.prompt.brief_react import ACT_SYSTEM_PROMPT, THINK_SYSTEM_PROMPT
 from weakagent.llm.llm import _extract_reasoning_content
 from weakagent.schemas.tool import TOOL_CHOICE_TYPE, ToolCall, ToolChoice
 from weakagent.schemas.agent import AgentState
@@ -32,24 +32,15 @@ class BriefReActAgent(ToolCallAgent):
     special_tool_names: List[str] = Field(default_factory=lambda: [Terminate().name, AskHumanTool().name])
     
     think_system_prompt: str = THINK_SYSTEM_PROMPT
-    think_next_step_prompt: str = THINK_NEXT_STEP_PROMPT
     act_system_prompt: str = ACT_SYSTEM_PROMPT
-    act_next_step_prompt: str = ACT_NEXT_STEP_PROMPT
 
     # Optional
     brief_hink_message_proccess : BriefMessageProccess = Field(default=BriefMessageProccess.NONE)
-    use_think_next_step_prompt: bool = Field(default=True, description="Whether to use think next step prompt")
-    use_act_next_step_prompt: bool = Field(default=True, description="Whether to use act next step prompt")
 
     async def think(self) -> bool:
-        # get a brief think
-        request_messages = list(self.messages)
-        if self.use_next_step_prompt and self.use_think_next_step_prompt and self.think_next_step_prompt:
-            request_messages.append(Message.user_message(self.think_next_step_prompt.format(task=self.request)))
-        
         try:
             content = await self.llm.ask(
-                messages=request_messages,
+                messages=list(self.messages),
                 system_msgs=[Message.system_message(self.think_system_prompt)] + self.system_messages,
                 temperature=0.0,
                 verbose=self.verbose,
@@ -88,10 +79,6 @@ class BriefReActAgent(ToolCallAgent):
         request_messages = list(self.messages)
         if content:
             request_messages.append(Message.assistant_message(content))
-        if self.use_next_step_prompt and self.use_act_next_step_prompt and self.act_next_step_prompt:
-            request_messages.append(Message.user_message(self.act_next_step_prompt))
-        else:
-            pass  # not use next step prompt
         try:
             # Get response with tool options
             response = await self.llm.ask_tool(
