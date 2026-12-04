@@ -63,7 +63,11 @@ factory = AgentFactory()
 factory.register_spec("chat_toolcall", AgentSpec(agent_cls=ChatToolcallAgent, ...))
 ```
 
-项目入口：`main.py`（`ChatToolcallAgent` + `run_loop` 交互）。
+CLI 入口 `main.py` 默认启动 `toolcall`。用 `--agent` 选择内置类型，`--load-last-session` 加载所选类型的上次会话。
+
+```bash
+python main.py --agent code --load-last-session --last-session-messages 20
+```
 
 内置 Factory 类型：`chat`、`toolcall`、`code`、`brief` / `brief_react` / `react`、`multi_react`。自定义类型通过 `register_spec` 追加。
 

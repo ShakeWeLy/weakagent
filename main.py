@@ -1,13 +1,10 @@
 """
-Minimal ToolCallAgent entry: interactive CLI loop.
-
-Uses the stock ToolCallAgent (web_search / bash / ask_human / terminate).
-No MCP attach, scheduler, or skills wiring.
+Interactive CLI for agents registered in AgentFactory.
 
 Run from project root:
 
     python main.py
-    python main.py --request "用 bash 打印当前目录"
+    python main.py --agent code --load-last-session --last-session-messages 20
 """
 
 from __future__ import annotations
@@ -23,32 +20,32 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from weakagent.adapters.output import CLIOutput
-from weakagent.agent import AgentRuntime
-from weakagent.llm.llm import LLM
+from weakagent.agent import AgentFactory, AgentRuntime
 from weakagent.utils.logger import logger
 
-STABLE_AGENT_ID = "toolcall"
+DEFAULT_AGENT_TYPE = "toolcall"
 
 
 async def run_interactive_loop(
     *,
+    agent_type: str = DEFAULT_AGENT_TYPE,
     first_request: Optional[str] = None,
     load_last_session: bool = False,
     last_session_messages: int = 10,
 ) -> None:
-    """Create a plain ToolCallAgent and run the CLI adapter loop until exit/quit/q."""
+    """Create the selected agent and run the CLI adapter loop until exit/quit/q."""
     runtime = await AgentRuntime.instance()
     agent_id = runtime.create_agent(
-        "toolcall",
-        agent_id=STABLE_AGENT_ID,
-        name="toolcall_agent",
-        llm=LLM(config_name="fast"),
+        agent_type,
+        agent_id=agent_type,
+        name="toolcall_agent" if agent_type == DEFAULT_AGENT_TYPE else None,
+        config_name="fast",
         mcp_enabled=False,
         skills_enabled=False,
         use_long_memory=False,
     )
 
-    print("=== ToolCallAgent ===")
+    print(f"=== {type(runtime.get(agent_id)).__name__} ===")
     print("  exit / quit / q  — leave")
     print("  Ctrl+C           — cancel current request (twice at prompt to exit)\n")
     try:
@@ -67,7 +64,13 @@ async def run_interactive_loop(
 
 
 async def main() -> None:
-    parser = argparse.ArgumentParser(description="Plain ToolCallAgent CLI")
+    parser = argparse.ArgumentParser(description="WeakAgent interactive CLI")
+    parser.add_argument(
+        "--agent",
+        choices=AgentFactory().supported_types,
+        default=DEFAULT_AGENT_TYPE,
+        help="Agent type to run (default: %(default)s)",
+    )
     parser.add_argument(
         "--request",
         default=None,
@@ -77,7 +80,7 @@ async def main() -> None:
         "--load-last-session",
         action=argparse.BooleanOptionalAction,
         default=False,
-        help="Load messages from the previous runtime session",
+        help="Load messages from the previous session of the selected agent type",
     )
     parser.add_argument(
         "--last-session-messages",
@@ -89,6 +92,7 @@ async def main() -> None:
 
     try:
         await run_interactive_loop(
+            agent_type=args.agent,
             first_request=args.request,
             load_last_session=args.load_last_session,
             last_session_messages=args.last_session_messages,
