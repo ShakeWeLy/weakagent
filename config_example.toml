@@ -58,7 +58,7 @@ use_max_completion_tokens = false
 # Optional configuration for specific LLM models
 [llm.vision]
 model = "mimo-v2.5"       # The vision model to use
-base_url = "sk-62d1a7a5d5224973b4d0130fd3390ece" # API endpoint URL for vision model
+base_url = "https://api.example.com/v1" # API endpoint URL for vision model
 api_key = "sk-"  # Your API key for vision model
 max_tokens = 8192                          # Maximum number of tokens in the response
 
