@@ -11,6 +11,7 @@ from .runtime import AgentRuntime
 from .implementations.toolcall import ToolCallAgent
 from .implementations.research_agent import ResearchAgent
 from .implementations.chat import ChatAgent
+from .implementations.code import CodeAgent
 from .implementations.task_crud import TaskCrudAgent
 
 # Preserve imports from before the concrete agents moved into implementations.
@@ -38,5 +39,6 @@ __all__ = [
     "AgentRuntime",
     "ResearchAgent",
     "ChatAgent",
+    "CodeAgent",
     "TaskCrudAgent",
 ]

@@ -4,6 +4,7 @@ from typing import Any, Dict, Optional, Type
 from weakagent.agent.base import BaseAgent
 from weakagent.agent.implementations.brief import BriefAgent
 from weakagent.agent.implementations.chat import ChatAgent
+from weakagent.agent.implementations.code import CodeAgent
 from weakagent.agent.implementations.multi_react import BriefReActMultiAgent
 from weakagent.agent.implementations.toolcall import ToolCallAgent
 from weakagent.llm import LLM
@@ -30,6 +31,7 @@ class AgentFactory:
         self._registry: Dict[str, AgentSpec] = {
             "chat": AgentSpec(agent_cls=ChatAgent),
             "toolcall": AgentSpec(agent_cls=ToolCallAgent),
+            "code": AgentSpec(agent_cls=CodeAgent),
             "brief": AgentSpec(agent_cls=BriefAgent),
             "brief_react": AgentSpec(agent_cls=BriefAgent),
             "react": AgentSpec(agent_cls=BriefAgent),

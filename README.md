@@ -65,7 +65,15 @@ factory.register_spec("chat_toolcall", AgentSpec(agent_cls=ChatToolcallAgent, ..
 
 项目入口：`main.py`（`ChatToolcallAgent` + `run_loop` 交互）。
 
-内置 Factory 类型：`chat`、`toolcall`、`brief` / `brief_react` / `react`、`multi_react`。自定义类型通过 `register_spec` 追加。
+内置 Factory 类型：`chat`、`toolcall`、`code`、`brief` / `brief_react` / `react`、`multi_react`。自定义类型通过 `register_spec` 追加。
+
+`CodeAgent` 沿用 `ToolCallAgent` 的工具调用流程，系统提示词引导它先探索工作区，再修改代码和运行验证。可直接通过 Runtime 启动交互会话。
+
+```python
+runtime = await AgentRuntime.instance()
+agent_id = runtime.create_agent("code", only_last_result=True)
+await runtime.run_loop(agent_id)
+```
 
 ---
 
