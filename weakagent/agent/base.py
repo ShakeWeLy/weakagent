@@ -123,6 +123,7 @@ class BaseAgent(BaseModel, ABC):
     # Optional
     only_last_result: bool = Field(default="", description="If only return last output result from agent")
     summarize_short_memory: bool = Field(default=False, description="If return the summarize of the short memory")
+    use_working_memory: bool = Field(default=False, description="Whether to enable working memory")
     summarize_working_memory: bool = Field(default=False, description="If summarize the working memory to enable SKILLS_USAGE_PROMPT")
     verbose: bool = Field(default=False, description="If verbose the agent execution, llm input and output")
     use_long_memory: bool = Field(default=False, description="If use long-term memory, add to system message")
@@ -355,7 +356,8 @@ class BaseAgent(BaseModel, ABC):
         if message.parent_run_id is None and self._branch_parent_run_id:
             message.parent_run_id = self._branch_parent_run_id
 
-        self.working_memory.add_message(message)
+        if self.use_working_memory:
+            self.working_memory.add_message(message)
         self.short_memory.add_message(message)
         persist_extra = {
             "agent": self.name,
@@ -533,7 +535,8 @@ class BaseAgent(BaseModel, ABC):
                 raise ValueError("request is required when reuse_last_user=False")
             self.update_memory("user", self.request)
 
-        self.working_memory.clear_without_system_messages()
+        if self.use_working_memory:
+            self.working_memory.clear_without_system_messages()
 
         # New run begins; if we were previously paused, we are now resuming.
         self.awaiting_human = False
@@ -651,7 +654,7 @@ class BaseAgent(BaseModel, ABC):
                         self.short_memory.clear_unitl_last_user_message()
                         self.short_memory.add_message(Message.assistant_message(output))
 
-                    if self.summarize_working_memory:
+                    if self.use_working_memory and self.summarize_working_memory:
                         threading.Thread(
                             target=self.working_memory.summarize_and_save_sync,
                             kwargs={"run_id": self.run_id},
