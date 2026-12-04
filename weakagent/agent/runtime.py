@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 from weakagent.agent.base import BaseAgent
 from weakagent.agent.factory import AgentFactory
 from weakagent.agent.run_modes import AgentRunMixin
+from weakagent.config.settings import config
 from weakagent.llm.llm import LLM
 from weakagent.memory.branch import resolve_branch_path
 from weakagent.memory.conversation import ConversationMemory
@@ -563,7 +564,7 @@ class AgentRuntime(AgentRunMixin):
     async def _finalize_runtime_session(
         self, agent_id: str, *, status: str = "closed"
     ) -> Optional[str]:
-        """Summarize and persist session when an interactive/queue loop ends."""
+        """Persist session status and optionally summarize on loop exit."""
         if agent_id not in self._agents:
             logger.warning(
                 "Skip session finalize: agent_id=%s not in registry", agent_id
@@ -578,16 +579,20 @@ class AgentRuntime(AgentRunMixin):
         session.agent_id = agent_id
         session.agent_type = session.agent_type or meta.agent_type
         try:
-            summary = await session.finalize_runtime_summary(
-                status=status,
-                llm=LLM(config_name="fast"),
-                extra={
-                    "agent_id": agent_id,
-                    "agent_name": getattr(meta.agent, "name", ""),
-                    "agent_type": meta.agent_type,
-                    "source": "runtime_loop_finalize",
-                },
-            )
+            summary = None
+            if config.runtime_session.summarize_on_close:
+                summary = await session.finalize_runtime_summary(
+                    status=status,
+                    extra={
+                        "agent_id": agent_id,
+                        "agent_name": getattr(meta.agent, "name", ""),
+                        "agent_type": meta.agent_type,
+                        "source": "runtime_loop_finalize",
+                    },
+                )
+            else:
+                session.status = status
+                session.ensure_session()
             logger.info(
                 "Session finalized session_id=%s agent_id=%s",
                 session.session_id,

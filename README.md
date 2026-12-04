@@ -120,7 +120,7 @@ await runtime.cleanup_all()
 | 模式 | API | 说明 |
 |------|-----|------|
 | 单次 | `run(agent_id, request=...)` | 跑完一轮返回 `last_result` |
-| 交互 | `run_loop(agent_id)` | 终端 `You>` 循环，退出时生成并保存 `SessionMemory` 摘要 |
+| 交互 | `run_loop(agent_id)` | 终端 `You>` 循环，退出时保存会话状态，可按配置生成摘要 |
 | 后台 | `run_in_background` | `asyncio.gather` 并发多 Agent |
 | 队列 | `start_queue_loop` + `put_request` / `get_result` | 见定时任务 `TaskCrudAgent` |
 
@@ -197,7 +197,7 @@ runner.start()
 |------|-----|--------|----------------|
 | **短期** | `ShortMemory` | 当前 Agent 运行需要的完整消息上下文（user/assistant/tool），支持裁剪、工具输出截断、摘要和超限刷盘 | 主要驻留内存；超限或运行结束时可写入 SQLite `short_memory_snapshot`，用于单次运行内刷盘和后续诊断 |
 | **会话消息** | `ConversationMemory` | 会话中的逐条消息、工具调用及工具结果，是完整对话记录的事实来源 | Agent 默认启用；逐条写入 SQLite `conversation_message` 和 `tool_call` 表（`[conversation].db_path`） |
-| **会话元数据** | `SessionMemory` | `session_id`、用户/Agent 标识、标题、状态，以及会话结束后的摘要 | 运行时维护会话状态；退出 `run_loop` 或队列循环时写入 SQLite `session` 和 `session_memory_summary` 表（`[runtime_session].db_path`）。完整消息仍由 `ConversationMemory` 保存 |
+| **会话元数据** | `SessionMemory` | `session_id`、用户/Agent 标识、标题、状态，以及可选的会话摘要 | 退出 `run_loop` 或队列循环时更新 SQLite `session` 表。开启 `summarize_on_close` 后将摘要写入 `session_memory_summary` 表（`[runtime_session].db_path`） |
 | **工作** | `WorkingMemory` | 当前单次工作流程的消息，用于技能/工作流摘要等临时推理 | 主要驻留内存；启用摘要时写入 SQLite `working_memory_summary`，不会替代会话消息记录 |
 | **长期** | `LongMemory` | 用户持久化的事实、偏好、项目、身份、目标等结构化知识 | 写入 SQLite `long_term_memory` 表；启用 `use_long_memory` 后可注入系统消息 |
 
@@ -205,7 +205,7 @@ runner.start()
 
 一次 `agent.run()` 中，`append_message()` 会把消息加入 `WorkingMemory` 和 `ShortMemory`，并在启用会话记录时逐条写入 `ConversationMemory`。`ShortMemory` 只服务于当前运行上下文，可按配置裁剪或刷盘；`WorkingMemory` 适合提取当前任务的工作流摘要。
 
-`SessionMemory` 不再承担独立的运行时消息存储：它保存会话元数据，并在会话结束时从 `ConversationMemory` 重新加载消息，生成 `session_memory_summary`。`run_loop()` 默认会尝试加载该 Agent 最近会话的部分消息到会话上下文；可通过 `load_last_session` 和 `last_session_messages` 控制。
+`SessionMemory` 保存会话元数据。会话摘要默认关闭，可通过 `[runtime_session]` 的 `summarize_on_close = true` 开启。会话恢复从 `ConversationMemory` 读取原始消息，可通过 `load_last_session` 和 `last_session_messages` 控制加载范围。
 
 启用 `use_long_memory` 时，Agent 初始化会加载该用户的长期记忆并注入 system messages；交互或队列循环结束时，再从当前会话记录中提取可复用的长期事实。长期记忆与会话摘要是两种不同的数据：前者保存跨会话用户知识，后者总结一次会话。
 
@@ -244,7 +244,7 @@ print(mem.to_system_context(max_items=20))
 
 **清理策略**（`ShortMemory.cleanup_if_needed`）：按轮次保留最近 N 轮、截断过长 tool 输出、超 token 窗口时丢弃旧轮或 LLM 摘要。配置项见 `keep_last_n`、`max_context_turns`、`cleanup_strategy` 等。
 
-数据流简述：消息进入 `working_memory` 和 `short_memory`，并由 `conversation` 逐条落库；会话结束时，`session` 从 `conversation` 重载完整消息并保存会话摘要；`long_memory` 在启用了 `use_long_memory` 的 Agent 中自动注入到 system messages，并可在循环结束时从会话中提取新事实。
+消息进入 `working_memory` 和 `short_memory`，并由 `conversation` 逐条落库。会话结束时，`session` 保存会话状态，并按需生成摘要。启用 `use_long_memory` 的 Agent 会把长期记忆注入系统消息，并可在循环结束时从会话中提取新事实。
 
 ---
 
@@ -272,6 +272,7 @@ db_path = "weakagent.sqlite3"
 # 会话元数据与会话摘要库（可与 conversation 共用同一文件）
 [runtime_session]
 db_path = "weakagent.sqlite3"
+summarize_on_close = false
 
 # 联网搜索（web_search 等）
 [search]

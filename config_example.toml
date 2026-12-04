@@ -82,6 +82,10 @@ db_path = "weakagent.sqlite3"
 # SQLite path for persisted agent conversation tables.
 db_path = "weakagent.sqlite3"
 
+[runtime_session]
+db_path = "weakagent.sqlite3"
+summarize_on_close = false
+
 [skills]
 # builtin: project root skills/ ; custom: workspace/skills/ (skills_config.json)
 builtin_dir = "skills"

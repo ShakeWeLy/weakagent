@@ -114,6 +114,10 @@ class DbPathSettings(BaseModel):
     db_path: str = "weakagent.sqlite3"
 
 
+class RuntimeSessionSettings(DbPathSettings):
+    summarize_on_close: bool = False
+
+
 class SkillsSettings(BaseModel):
     """`[skills]` 段。"""
 
@@ -149,7 +153,7 @@ class _AppConfig(BaseModel):
         default_factory=lambda: DbPathSettings(db_path="tasks.sqlite3")
     )
     conversation: DbPathSettings = Field(default_factory=DbPathSettings)
-    runtime_session: DbPathSettings = Field(default_factory=DbPathSettings)
+    runtime_session: RuntimeSessionSettings = Field(default_factory=RuntimeSessionSettings)
     memory: DbPathSettings = Field(default_factory=DbPathSettings)
     skills: SkillsSettings = Field(default_factory=SkillsSettings)
     mcp: Dict[str, Any] = Field(default_factory=dict)
@@ -295,7 +299,7 @@ class Config:
                 self._raw, "conversation", DbPathSettings, DbPathSettings()
             ),
             runtime_session=self._parse_section(
-                self._raw, "runtime_session", DbPathSettings, DbPathSettings()
+                self._raw, "runtime_session", RuntimeSessionSettings, RuntimeSessionSettings()
             ),
             memory=self._parse_section(
                 self._raw, "memory", DbPathSettings, DbPathSettings()
@@ -366,7 +370,7 @@ class Config:
         return self._config.conversation
 
     @property
-    def runtime_session(self) -> DbPathSettings:
+    def runtime_session(self) -> RuntimeSessionSettings:
         assert self._config is not None
         return self._config.runtime_session
 
