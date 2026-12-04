@@ -26,26 +26,31 @@ from weakagent.utils.logger import logger
 DEFAULT_AGENT_TYPE = "toolcall"
 
 
+def _cli_factory() -> AgentFactory:
+    return AgentFactory(
+        default_llm_profile="fast",
+        default_kwargs={"mcp_enabled": False, "skills_enabled": False, "use_long_memory": False},
+    )
+
+
 async def run_interactive_loop(
     *,
     agent_type: str = DEFAULT_AGENT_TYPE,
+    factory: Optional[AgentFactory] = None,
     first_request: Optional[str] = None,
     load_last_session: bool = False,
     last_session_messages: int = 10,
 ) -> None:
     """Create the selected agent and run the CLI adapter loop until exit/quit/q."""
-    runtime = await AgentRuntime.instance()
+    runtime = await AgentRuntime.instance(factory=factory or _cli_factory())
     agent_id = runtime.create_agent(
         agent_type,
         agent_id=agent_type,
         name="toolcall_agent" if agent_type == DEFAULT_AGENT_TYPE else None,
-        config_name="fast",
-        mcp_enabled=False,
-        skills_enabled=False,
-        use_long_memory=False,
     )
 
-    print(f"=== {type(runtime.get(agent_id)).__name__} ===")
+    agent = runtime.get(agent_id)
+    print(f"=== {agent.name} ({type(agent).__name__}) ===")
     print("  exit / quit / q  — leave")
     print("  Ctrl+C           — cancel current request (twice at prompt to exit)\n")
     try:
@@ -65,9 +70,13 @@ async def run_interactive_loop(
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description="WeakAgent interactive CLI")
+    try:
+        factory = _cli_factory()
+    except ValueError as exc:
+        parser.error(str(exc))
     parser.add_argument(
         "--agent",
-        choices=AgentFactory().supported_types,
+        choices=factory.supported_types,
         default=DEFAULT_AGENT_TYPE,
         help="Agent type to run (default: %(default)s)",
     )
@@ -93,6 +102,7 @@ async def main() -> None:
     try:
         await run_interactive_loop(
             agent_type=args.agent,
+            factory=factory,
             first_request=args.request,
             load_last_session=args.load_last_session,
             last_session_messages=args.last_session_messages,

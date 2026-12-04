@@ -3,7 +3,7 @@ import warnings
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 try:
     import tomllib
@@ -121,6 +121,25 @@ class SkillsSettings(BaseModel):
 
     builtin_dir: Optional[str] = None
     custom_dir: Optional[str] = None
+
+
+class AgentProfile(BaseModel):
+    """A custom agent declared under [agents.<name>]."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    base: str = Field(min_length=1)
+    name: Optional[str] = Field(default=None, min_length=1)
+    description: Optional[str] = None
+    system_prompt: Optional[str] = None
+    system_prompt_file: Optional[str] = Field(default=None, min_length=1)
+    llm_profile: Optional[str] = Field(default=None, min_length=1)
+    tools: Optional[List[str]] = None
+    max_steps: Optional[int] = Field(default=None, gt=0)
+    only_last_result: Optional[bool] = None
+    mcp_enabled: Optional[bool] = None
+    skills_enabled: Optional[bool] = None
+    use_long_memory: Optional[bool] = None
 
 
 class _AppConfig(BaseModel):
@@ -326,6 +345,10 @@ class Config:
     def llm(self) -> Dict[str, LLMSettings]:
         assert self._config is not None
         return self._config.llm
+
+    @property
+    def agents(self) -> Dict[str, AgentProfile]:
+        return TypeAdapter(Dict[str, AgentProfile]).validate_python(self._raw.get("agents", {}))
 
     @property
     def search_config(self) -> SearchSettings:

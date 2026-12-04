@@ -7,7 +7,9 @@ from weakagent.agent.implementations.chat import ChatAgent
 from weakagent.agent.implementations.code import CodeAgent
 from weakagent.agent.implementations.multi_react import BriefReActMultiAgent
 from weakagent.agent.implementations.toolcall import ToolCallAgent
+from weakagent.config.settings import AgentProfile, config
 from weakagent.llm import LLM
+from weakagent.tools.tool_collection import ToolCollection, get_builtin_tool_registry
 
 @dataclass
 class AgentSpec:
@@ -16,6 +18,8 @@ class AgentSpec:
     agent_cls: Type[BaseAgent]
     default_kwargs: Dict[str, Any] = field(default_factory=dict)
     description: Optional[str] = None
+    llm_profile: Optional[str] = None
+    tools: Optional[tuple[str, ...]] = None
 
     def build_payload(self, overrides: Dict[str, Any]) -> Dict[str, Any]:
         """Merge default kwargs and call-time kwargs (call-time wins)."""
@@ -27,7 +31,12 @@ class AgentSpec:
 class AgentFactory:
     """Factory for creating agents with unified dependency injection."""
 
-    def __init__(self):
+    def __init__(
+        self, *, default_llm_profile: Optional[str] = None,
+        default_kwargs: Optional[Dict[str, Any]] = None,
+    ):
+        self._default_llm_profile = default_llm_profile
+        self._default_kwargs = dict(default_kwargs or {})
         self._registry: Dict[str, AgentSpec] = {
             "chat": AgentSpec(agent_cls=ChatAgent),
             "toolcall": AgentSpec(agent_cls=ToolCallAgent),
@@ -37,6 +46,55 @@ class AgentFactory:
             "react": AgentSpec(agent_cls=BriefAgent),
             "multi_react": AgentSpec(agent_cls=BriefReActMultiAgent),
         }
+
+        self.register_many({
+            key: self._load_configured_spec(key, profile)
+            for key, profile in config.agents.items()
+        })
+
+    def _load_configured_spec(self, agent_type: str, profile: AgentProfile) -> AgentSpec:
+        base = self._registry.get(profile.base)
+        if agent_type in self._registry:
+            raise ValueError(f"[agents.{agent_type}] conflicts with a built-in agent type")
+        if base is None:
+            raise ValueError(f"[agents.{agent_type}] unknown built-in base {profile.base!r}")
+        if profile.llm_profile and profile.llm_profile not in config.llm:
+            raise ValueError(f"[agents.{agent_type}] unknown LLM profile {profile.llm_profile!r}")
+
+        defaults = profile.model_dump(
+            exclude={"base", "system_prompt_file", "llm_profile", "tools"},
+            exclude_none=True,
+        )
+        defaults.setdefault("name", agent_type)
+        if profile.system_prompt_file:
+            if profile.system_prompt is not None:
+                raise ValueError(f"[agents.{agent_type}] set either system_prompt or system_prompt_file")
+            prompt_path = config.resolve_path(profile.system_prompt_file)
+            try:
+                defaults["system_prompt"] = prompt_path.read_text(encoding="utf-8")
+            except (OSError, UnicodeError) as exc:
+                raise ValueError(f"[agents.{agent_type}] cannot load prompt at {prompt_path}: {exc}") from exc
+
+        tools = None
+        if profile.tools is not None:
+            if "available_tools" not in base.agent_cls.model_fields:
+                raise ValueError(f"[agents.{agent_type}] base {profile.base!r} does not support tools")
+            tools = tuple(profile.tools)
+            if tools:
+                unknown = set(tools) - get_builtin_tool_registry().keys()
+                if unknown:
+                    raise ValueError(f"[agents.{agent_type}] unknown tools: {', '.join(sorted(unknown))}")
+
+        unsupported = defaults.keys() - base.agent_cls.model_fields.keys()
+        if unsupported:
+            raise ValueError(f"[agents.{agent_type}] unsupported fields: {', '.join(sorted(unsupported))}")
+        return AgentSpec(
+            agent_cls=base.agent_cls,
+            default_kwargs=base.build_payload(defaults),
+            description=profile.description,
+            llm_profile=profile.llm_profile,
+            tools=tools,
+        )
 
     @property
     def supported_types(self) -> list[str]:
@@ -87,14 +145,22 @@ class AgentFactory:
             )
 
         # build payload from kwargs
-        payload = spec.build_payload(dict(kwargs))
+        payload = {**self._default_kwargs, **spec.build_payload(kwargs)}
+        if spec.tools is not None and "available_tools" not in payload:
+            collection = ToolCollection()
+            for tool_name in spec.tools:
+                if collection.add_tool_by_name(tool_name) is None:
+                    raise ValueError(f"Agent {agent_type!r} could not mount tool {tool_name!r}")
+            payload["available_tools"] = collection
         # override name and llm if provided
         if name is not None:
             payload["name"] = name
         if llm is not None:
             payload["llm"] = llm
-        elif config_name:
-            payload["llm"] = LLM(config_name=config_name)
+        else:
+            profile = config_name or spec.llm_profile or self._default_llm_profile
+            if profile and (config_name or "llm" not in payload):
+                payload["llm"] = LLM(config_name=profile)
 
         return spec.agent_cls(**payload)
 

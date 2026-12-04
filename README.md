@@ -63,13 +63,13 @@ factory = AgentFactory()
 factory.register_spec("chat_toolcall", AgentSpec(agent_cls=ChatToolcallAgent, ...))
 ```
 
-CLI 入口 `main.py` 默认启动 `toolcall`。用 `--agent` 选择内置类型，`--load-last-session` 加载所选类型的上次会话。
+CLI 入口 `main.py` 默认启动 `toolcall`。用 `--agent` 选择 Agent 类型，`--load-last-session` 加载所选类型的上次会话。
 
 ```bash
 python main.py --agent code --load-last-session --last-session-messages 20
 ```
 
-内置 Factory 类型：`chat`、`toolcall`、`code`、`brief` / `brief_react` / `react`、`multi_react`。自定义类型通过 `register_spec` 追加。
+内置 Factory 类型包括 `chat`、`toolcall`、`code`、`brief` / `brief_react` / `react` 和 `multi_react`。Python 子类可以通过 `register_spec` 注册。
 
 `CodeAgent` 沿用 `ToolCallAgent` 的工具调用流程，系统提示词引导它先探索工作区，再修改代码和运行验证。可直接通过 Runtime 启动交互会话。
 
@@ -77,6 +77,16 @@ python main.py --agent code --load-last-session --last-session-messages 20
 runtime = await AgentRuntime.instance()
 agent_id = runtime.create_agent("code", only_last_result=True)
 await runtime.run_loop(agent_id)
+```
+
+### 在配置文件中定义 Agent
+
+在 `config.toml` 添加 `[agents.<类型名>]`，使用 `base` 复用一个内置 Agent 的执行方式。可通过 `system_prompt` 直接写提示词，或用 `system_prompt_file` 指向相对于配置文件的 UTF-8 文本。`llm_profile` 选择 `[llm]` 里的配置，`tools` 指定内置工具名称，省略时继承基础 Agent 的工具列表。
+
+`config_example.toml` 中的 `[agents.personal]` 用 `toolcall` 创建了个人助手「玥小呆」。把该配置段添加到你的 `config.toml`，即可用 CLI 启动，或调用 `runtime.create_agent("personal")`。
+
+```bash
+python main.py --agent personal --load-last-session
 ```
 
 ---

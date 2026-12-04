@@ -62,6 +62,18 @@ base_url = "sk-62d1a7a5d5224973b4d0130fd3390ece" # API endpoint URL for vision m
 api_key = "sk-"  # Your API key for vision model
 max_tokens = 8192                          # Maximum number of tokens in the response
 
+[agents.personal]
+base = "toolcall"
+name = "玥小呆"
+description = "适合日常交流和信息查询的个人助手"
+system_prompt_file = "examples/personal_prompt.md"
+llm_profile = "fast"
+tools = ["web_search", "ask_human", "terminate"]
+max_steps = 8
+only_last_result = true
+mcp_enabled = false
+skills_enabled = false
+
 [scheduler]
 # SQLite path for TaskStore. Relative paths are resolved from project root (config.toml directory).
 db_path = "weakagent.sqlite3"
