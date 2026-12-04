@@ -14,12 +14,12 @@ from weakagent.tools.scheduler import (
 from weakagent.tools import Terminate, AskHumanTool
 
 from weakagent.utils.logger import get_logger
-from weakagent.agent.brief_react import BriefReActAgent
+from weakagent.agent.brief import BriefAgent
 
 logger = get_logger(__name__)
 
 
-class TaskCrudAgent(BriefReActAgent):
+class TaskCrudAgent(BriefAgent):
     """Agent that performs task CRUD via scheduler tools.
     """
 

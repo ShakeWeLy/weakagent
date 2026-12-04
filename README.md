@@ -51,10 +51,10 @@ agent_id = runtime.create_agent("echo", name="my_echo")
 适合需要 LLM + 工具调用的对话型 Agent。
 
 ```python
-from weakagent.agent import BriefReActAgent, AgentFactory, AgentRuntime, AgentSpec
+from weakagent.agent import BriefAgent, AgentFactory, AgentRuntime, AgentSpec
 from weakagent.tools import ToolCollection, Terminate, AskHumanTool
 
-class ChatToolcallAgent(BriefReActAgent):
+class ChatToolcallAgent(BriefAgent):
     name = "chat_toolcall"
     available_tools = ToolCollection(Terminate(), AskHumanTool())
     max_steps = 100
@@ -65,7 +65,7 @@ factory.register_spec("chat_toolcall", AgentSpec(agent_cls=ChatToolcallAgent, ..
 
 项目入口：`main.py`（`ChatToolcallAgent` + `run_loop` 交互）。
 
-内置 Factory 类型：`chat`、`toolcall`、`brief_react` / `react`、`multi_react`。自定义类型通过 `register_spec` 追加。
+内置 Factory 类型：`chat`、`toolcall`、`brief` / `brief_react` / `react`、`multi_react`。自定义类型通过 `register_spec` 追加。
 
 ---
 

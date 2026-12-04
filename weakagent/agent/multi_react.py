@@ -1,7 +1,7 @@
 import json
 from typing import Any, Optional
 
-from weakagent.agent.brief_react import BriefReActAgent
+from weakagent.agent.brief import BriefAgent
 from weakagent.utils.logger import get_logger
 from weakagent.schemas.tool import ToolCall
 from weakagent.tools import ToolCollection, Terminate, AskHumanTool
@@ -10,9 +10,9 @@ from weakagent.tools.sub_agent.run_sub_agent import RunSubAgentTool
 
 logger = get_logger(__name__)
 
-class BriefReActMultiAgent(BriefReActAgent):
+class BriefReActMultiAgent(BriefAgent):
     """
-    Multi-agent variant of BriefReActAgent.
+    Multi-agent variant of BriefAgent.
 
     Uses `run_sub_agent` tool call to delegate current task to a child agent.
     """

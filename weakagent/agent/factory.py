@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Type
 
 from weakagent.agent.base import BaseAgent
-from weakagent.agent.brief_react import BriefReActAgent
+from weakagent.agent.brief import BriefAgent
 from weakagent.agent.chat import ChatAgent
 from weakagent.agent.multi_react import BriefReActMultiAgent
 from weakagent.agent.toolcall import ToolCallAgent
@@ -30,8 +30,9 @@ class AgentFactory:
         self._registry: Dict[str, AgentSpec] = {
             "chat": AgentSpec(agent_cls=ChatAgent),
             "toolcall": AgentSpec(agent_cls=ToolCallAgent),
-            "brief_react": AgentSpec(agent_cls=BriefReActAgent),
-            "react": AgentSpec(agent_cls=BriefReActAgent),
+            "brief": AgentSpec(agent_cls=BriefAgent),
+            "brief_react": AgentSpec(agent_cls=BriefAgent),
+            "react": AgentSpec(agent_cls=BriefAgent),
             "multi_react": AgentSpec(agent_cls=BriefReActMultiAgent),
         }
 
