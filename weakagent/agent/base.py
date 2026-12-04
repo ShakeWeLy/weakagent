@@ -68,8 +68,8 @@ class BaseAgent(BaseModel, ABC):
     )
 
     # Memory
-    working_memory: WorkingMemory = Field(
-        default_factory=WorkingMemory, description="Per-run agent working context"
+    working_memory: Optional[WorkingMemory] = Field(
+        default=None, description="Per-run agent working context when enabled"
     )
     short_memory: ShortMemory = Field(
         default_factory=ShortMemory, description="Per-run agent working context with history"
@@ -121,13 +121,12 @@ class BaseAgent(BaseModel, ABC):
     last_result: Optional[str] = Field(default=None)
 
     # Optional
-    only_last_result: bool = Field(default="", description="If only return last output result from agent")
+    only_last_result: bool = Field(default=False, description="If only return last output result from agent")
     summarize_short_memory: bool = Field(default=False, description="If return the summarize of the short memory")
     use_working_memory: bool = Field(default=False, description="Whether to enable working memory")
     summarize_working_memory: bool = Field(default=False, description="If summarize the working memory to enable SKILLS_USAGE_PROMPT")
     verbose: bool = Field(default=False, description="If verbose the agent execution, llm input and output")
     use_long_memory: bool = Field(default=False, description="If use long-term memory, add to system message")
-    only_save_last_result_to_short: bool = Field(default=False, description="If only save the last result to the short memory")
     skills_enabled: bool = Field(
         default=True, description="Inject <available_skills> into system prompts"
     )
@@ -138,7 +137,6 @@ class BaseAgent(BaseModel, ABC):
     _pending_recovery_request: Optional[str] = PrivateAttr(default=None)
     _last_recovery_fingerprint: Optional[str] = PrivateAttr(default=None)
     _recovery_attempt_count: int = PrivateAttr(default=0)
-    _branch_parent_run_id: Optional[str] = PrivateAttr(default=None)
 
     def reset_recovery_budget(self) -> None:
         """Clear recovery dedupe state (call when the user sends a fresh request)."""
@@ -353,10 +351,9 @@ class BaseAgent(BaseModel, ABC):
             message.parent_id = self.current_leaf_id()
         if message.run_id is None and self.run_id:
             message.run_id = self.run_id
-        if message.parent_run_id is None and self._branch_parent_run_id:
-            message.parent_run_id = self._branch_parent_run_id
-
         if self.use_working_memory:
+            if self.working_memory is None:
+                self.working_memory = WorkingMemory()
             self.working_memory.add_message(message)
         self.short_memory.add_message(message)
         persist_extra = {
@@ -369,7 +366,6 @@ class BaseAgent(BaseModel, ABC):
         if self.conversation is not None:
             if self.run_id:
                 self.conversation.run_id = self.run_id
-            self.conversation.parent_run_id = self._branch_parent_run_id
             self.conversation.add_message(message, extra=persist_extra)
         if self.session is not None:
             self.session.messages.append(message)
@@ -467,9 +463,7 @@ class BaseAgent(BaseModel, ABC):
         self,
         request: Optional[str] = None,
         *,
-        only_save_last_result_to_short: Optional[bool] = None,
         reuse_last_user: bool = False,
-        parent_run_id: Optional[str] = None,
     ) -> str:
         """Execute the agent's main loop asynchronously.
 
@@ -477,7 +471,6 @@ class BaseAgent(BaseModel, ABC):
             request: Optional initial user request to process.
             reuse_last_user: If True, do not append another user message — used by
                 regenerate / edit-user flows where the user turn is already in memory.
-            parent_run_id: Optional prior run id this run branches from.
 
         Returns:
             A string summarizing the execution results.
@@ -487,9 +480,6 @@ class BaseAgent(BaseModel, ABC):
         """
         if self.state != AgentState.IDLE:
             raise RuntimeError(f"Cannot run agent from state: {self.state}")
-        if only_save_last_result_to_short is not None:
-            self.only_save_last_result_to_short = only_save_last_result_to_short
-
         # reset run_id, keep run_id for awaiting_human
         if not self.awaiting_human:
             self.run_id = uuid.uuid4().hex[:12]
@@ -499,7 +489,6 @@ class BaseAgent(BaseModel, ABC):
             self.state = AgentState.IDLE
             # In-memory once-per-session guard; no DB read on later runs.
             self._persist_system_messages()
-        self._branch_parent_run_id = parent_run_id
 
         # Prune leftover short_memory before a new run (multi-turn runtime loops).
         if self.short_memory.messages and not reuse_last_user:
@@ -535,7 +524,7 @@ class BaseAgent(BaseModel, ABC):
                 raise ValueError("request is required when reuse_last_user=False")
             self.update_memory("user", self.request)
 
-        if self.use_working_memory:
+        if self.use_working_memory and self.working_memory is not None:
             self.working_memory.clear_without_system_messages()
 
         # New run begins; if we were previously paused, we are now resuming.
@@ -544,7 +533,6 @@ class BaseAgent(BaseModel, ABC):
         self.last_result = None
 
         results: List[str] = []
-        output: Optional[str] = None
         logger.info(f"🧑‍💻 Get request input: {self.request}")
         self._emit_event(
             "agent_run_start",
@@ -555,7 +543,6 @@ class BaseAgent(BaseModel, ABC):
                 "request_len": len(self.request or ""),
                 "run_id": self.run_id,
                 "reuse_last_user": reuse_last_user,
-                "parent_run_id": parent_run_id,
             },
         )
         try:
@@ -617,6 +604,9 @@ class BaseAgent(BaseModel, ABC):
             # self.last_result = step_result if step_result else "No last result as output"
             output = "\n".join(results) if results else "No steps executed"
 
+# ===============================
+# END OF RUN
+# ===============================
             self._emit_event(
                 "agent_run_end",
                 {
@@ -628,7 +618,7 @@ class BaseAgent(BaseModel, ABC):
                 },
             )
 
-            # Select the last result from the short memory
+            # Select the last result from the short memory for output
             if self.summarize_short_memory:
                 from weakagent.llm.summarize import summarize_short_memory as _summarize_short
                 summary_msg = await _summarize_short(
@@ -636,33 +626,38 @@ class BaseAgent(BaseModel, ABC):
                 )
                 output = summary_msg.content or ""
                 return output
+
+            # if only_last_result is True, return only the last result
             if self.only_last_result:
                 return self.last_result or ""
             return output
         
+# ===============================
+#  Finalize Run
+# ===============================
         finally:
-            self._branch_parent_run_id = None
             # Snapshot: merge flushed segments + RAM, or save full short_memory.
             try:
+                #TODO: Check if the short memory flush is needed
                 self.short_memory.finalize_run_memory(run_id=self.run_id)
             except Exception:
                 logger.exception("Short memory finalize failed")
 
-            try:
-                if not self.awaiting_human:
-                    if self.only_save_last_result_to_short:
-                        self.short_memory.clear_unitl_last_user_message()
-                        self.short_memory.add_message(Message.assistant_message(output))
+            if (
+                not self.awaiting_human
+                and self.use_working_memory
+                and self.summarize_working_memory
+                and self.working_memory is not None
+            ):
+                try:
+                    threading.Thread(
+                        target=self.working_memory.summarize_and_save_sync,
+                        kwargs={"run_id": self.run_id},
+                        daemon=True,
+                    ).start()
+                except Exception:
+                    logger.exception("Working memory summary failed")
 
-                    if self.use_working_memory and self.summarize_working_memory:
-                        threading.Thread(
-                            target=self.working_memory.summarize_and_save_sync,
-                            kwargs={"run_id": self.run_id},
-                            daemon=True,
-                        ).start()
-
-            except Exception:
-                logger.exception("Failed after run")
 
     @abstractmethod
     async def step(self) -> str:

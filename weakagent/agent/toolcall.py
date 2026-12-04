@@ -408,19 +408,12 @@ class ToolCallAgent(ReActAgent):
         self,
         request: Optional[str] = None,
         *,
-        only_save_last_result_to_short: Optional[bool] = None,
         reuse_last_user: bool = False,
-        parent_run_id: Optional[str] = None,
     ) -> str:
         """Run the agent with cleanup when done."""
         try:
             if self.verbose:
                 logger.info(f"🧨 ToolcallAgent '{self.name}' available tools: {self.available_tools.tool_map}")
-            return await super().run(
-                request,
-                only_save_last_result_to_short=only_save_last_result_to_short,
-                reuse_last_user=reuse_last_user,
-                parent_run_id=parent_run_id,
-            )
+            return await super().run(request, reuse_last_user=reuse_last_user)
         finally:
             await self.cleanup()

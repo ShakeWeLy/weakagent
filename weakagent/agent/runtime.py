@@ -318,11 +318,6 @@ class AgentRuntime(AgentRunMixin):
             except Exception:
                 agent.session.active_leaf_id = user_msg.id
 
-        # Prefer run_id of the discarded assistant tip when available.
-        by_id = {m.id: m for m in all_msgs if m.id}
-        tip = by_id.get(target_id)
-        parent_run = tip.run_id if tip and tip.role != "user" else None
-
         agent.only_last_result = True
         agent.state = AgentState.IDLE
         agent.current_step = 0
@@ -332,11 +327,7 @@ class AgentRuntime(AgentRunMixin):
             "agent_turn_rollback",
             {"user_message_id": user_msg.id, "from_message_id": target_id},
         )
-        return await agent.run(
-            request=user_msg.content,
-            reuse_last_user=True,
-            parent_run_id=parent_run,
-        )
+        return await agent.run(request=user_msg.content, reuse_last_user=True)
 
     async def edit_user_and_run(
         self,
@@ -394,11 +385,7 @@ class AgentRuntime(AgentRunMixin):
             "agent_user_edited",
             {"old_user_message_id": user_message_id, "parent_id": parent_id},
         )
-        return await agent.run(
-            request=text,
-            reuse_last_user=False,
-            parent_run_id=old_user.run_id,
-        )
+        return await agent.run(request=text)
 
     def _prepare_runtime_session(
         self,
