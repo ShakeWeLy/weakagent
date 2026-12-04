@@ -24,6 +24,10 @@ TOOL_CALL_REQUIRED = "Tool calls required but none provided"
 logger = get_logger(__name__)
 
 
+def _default_tool_collection(*extra_tools: BaseTool) -> ToolCollection:
+    return ToolCollection(WebSearch(), AskHumanTool(), Terminate(), BashTool(), *extra_tools)
+
+
 class ToolCallAgent(ReActAgent):
     """Base agent class for handling tool/function calls with enhanced abstraction"""
 
@@ -36,14 +40,7 @@ class ToolCallAgent(ReActAgent):
 
     system_prompt: str = SYSTEM_PROMPT
 
-    available_tools: ToolCollection = ToolCollection(
-        WebSearch(),
-        AskHumanTool(),
-        Terminate(),
-        # ListToolsTool(),
-        # HotReloadTool(),
-        BashTool(),
-    )
+    available_tools: ToolCollection = Field(default_factory=_default_tool_collection)
     tool_choices: TOOL_CHOICE_TYPE = ToolChoice.AUTO  # type: ignore
     special_tool_names: List[str] = Field(
         default_factory=lambda: [AskHumanTool().name, Terminate().name]

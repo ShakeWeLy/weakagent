@@ -65,6 +65,14 @@ class PatchFileTool(BaseTool):
                 "File is not valid UTF-8; patch_file only supports UTF-8 text files."
             )
 
+        if not old_text:
+            return self.fail_response("`old_text` must be non-empty.")
+
+        if "\r\n" in text and text.count("\r\n") == text.count("\n"):
+            # Text copied from read uses LF. Preserve the file's CRLF line endings.
+            old_text = old_text.replace("\r\n", "\n").replace("\n", "\r\n")
+            new_text = new_text.replace("\r\n", "\n").replace("\n", "\r\n")
+
         occurrences = text.count(old_text)
         if occurrences == 0:
             return self.fail_response(

@@ -15,7 +15,7 @@ class ListFilesTool(BaseTool):
                 "properties": {
                     "directory_path": {
                         "type": "string",
-                        "description": "The path to the directory to list, default is the current working directory (data directory: F:/myproject/weakagent/weakagent)"
+                        "description": "The path to the directory to list (default: current working directory)"
                     },
                     "recursive": {
                         "type": "boolean",

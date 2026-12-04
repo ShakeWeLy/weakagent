@@ -9,8 +9,8 @@ class ReadFileTool(BaseTool):
 
     name: str = "read"
     description: str = (
-        "Read a text file from disk. Use to load SKILL.md or other skill resources "
-        "listed in <available_skills>."
+        "Read a range of lines from a text file, including source code, documentation, "
+        "and skill resources."
     )
     parameters: dict = {
         "type": "object",
