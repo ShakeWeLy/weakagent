@@ -188,6 +188,16 @@ class ToolCallAgent(ReActAgent):
 
         results = []
         for command in self.tool_calls:
+            if self.state == AgentState.WAITING_FOR_HUMAN:
+                # The model still expects a response for each call in the batch.
+                self.update_memory(
+                    "tool",
+                    "Skipped while waiting for user input.",
+                    tool_call_id=command.id,
+                    name=command.function.name,
+                )
+                continue
+
             # Reset base64_image for each tool call
             self._current_base64_image = None
 
@@ -324,12 +334,10 @@ class ToolCallAgent(ReActAgent):
         if not self._is_special_tool(name):
             return
 
-        # AskHuman pauses the run: do not treat current output as final.
-        try:
-            if getattr(result, "data", None) and result.data.get("await_human"):
-                setattr(self, "awaiting_human", True)
-        except Exception:
-            pass
+        data = getattr(result, "data", None)
+        if isinstance(data, dict) and data.get("await_human"):
+            self.state = AgentState.WAITING_FOR_HUMAN
+            return
 
         if self._should_finish_execution(name=name, result=result, **kwargs):
             # Set agent state to finished

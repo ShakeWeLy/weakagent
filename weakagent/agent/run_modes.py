@@ -73,7 +73,6 @@ class AgentRunMixin:
         agent = meta.agent
         agent.state = AgentState.IDLE
         agent.current_step = 0
-        agent.awaiting_human = False
 
     async def _run_agent_turn(
         self: AgentRuntime,
@@ -413,9 +412,6 @@ class AgentRunMixin:
         request: str,
     ) -> str:
         """Run a single queued request and return the agent output."""
-        meta = self.get_meta(agent_id)
-        meta.agent.current_step = 0
-        meta.agent.state = AgentState.IDLE
         result, recovery = await self._run_agent_turn(
             agent_id,
             request,

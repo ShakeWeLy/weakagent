@@ -321,7 +321,6 @@ class AgentRuntime(AgentRunMixin):
         agent.only_last_result = True
         agent.state = AgentState.IDLE
         agent.current_step = 0
-        agent.awaiting_human = False
         self._emit_runtime_event(
             agent,
             "agent_turn_rollback",
@@ -379,7 +378,6 @@ class AgentRuntime(AgentRunMixin):
         agent.only_last_result = True
         agent.state = AgentState.IDLE
         agent.current_step = 0
-        agent.awaiting_human = False
         self._emit_runtime_event(
             agent,
             "agent_user_edited",

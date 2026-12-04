@@ -62,10 +62,6 @@ class BaseAgent(BaseModel, ABC):
     state: AgentState = Field(
         default=AgentState.IDLE, description="Current agent state"
     )
-    awaiting_human: bool = Field(
-        default=False,
-        description="If true, this run is paused awaiting user input; do not persist last_result.",
-    )
 
     # Memory
     working_memory: Optional[WorkingMemory] = Field(
@@ -389,7 +385,7 @@ class BaseAgent(BaseModel, ABC):
 
     @asynccontextmanager
     async def state_context(self, new_state: AgentState):
-        """Context manager for safe agent state transitions.
+        """Run in a temporary state and preserve a successful pause.
 
         Args:
             new_state: The state to transition to during the context.
@@ -404,15 +400,17 @@ class BaseAgent(BaseModel, ABC):
             raise ValueError(f"Invalid state: {new_state}")
 
         previous_state = self.state
+        if previous_state == AgentState.WAITING_FOR_HUMAN:
+            previous_state = AgentState.IDLE
         self.state = new_state
         try:
             yield
-        except Exception as e:
-            self.state = AgentState.ERROR  # Transition to ERROR on failure
-            raise e
-        finally:
-            # Always restore (including CancelledError from Ctrl+C turn cancel).
+        except BaseException:
             self.state = previous_state
+            raise
+        else:
+            if self.state != AgentState.WAITING_FOR_HUMAN:
+                self.state = previous_state
 
     def update_memory(
         self,
@@ -476,79 +474,76 @@ class BaseAgent(BaseModel, ABC):
             A string summarizing the execution results.
 
         Raises:
-            RuntimeError: If the agent is not in IDLE state at start.
+            RuntimeError: If the agent cannot start or resume a run from its state.
         """
-        if self.state != AgentState.IDLE:
+        if self.state not in (AgentState.IDLE, AgentState.WAITING_FOR_HUMAN):
             raise RuntimeError(f"Cannot run agent from state: {self.state}")
-        # reset run_id, keep run_id for awaiting_human
-        if not self.awaiting_human:
-            self.run_id = uuid.uuid4().hex[:12]
-            self.short_memory.run_id = self.run_id
-            self.short_memory.flushed_this_run = False
-            self.current_step = 0
-            self.state = AgentState.IDLE
-            # In-memory once-per-session guard; no DB read on later runs.
-            self._persist_system_messages()
+        resuming = self.state == AgentState.WAITING_FOR_HUMAN
+        if request is None and not reuse_last_user:
+            raise ValueError("request is required when reuse_last_user=False")
 
-        # Prune leftover short_memory before a new run (multi-turn runtime loops).
-        if self.short_memory.messages and not reuse_last_user:
-            try:
-                if await self.short_memory.prune(llm=self.llm):
-                    logger.info(
-                        "Short memory pruned before run (messages=%s strategy=%s)",
-                        len(self.short_memory.messages),
-                        self.short_memory.cleanup_strategy.value,
-                    )
-            except Exception as exc:
-                logger.warning("Short memory prune before run failed: %s", exc)
+        async with self.state_context(AgentState.RUNNING):
+            if not resuming:
+                self.run_id = uuid.uuid4().hex[:12]
+                self.short_memory.run_id = self.run_id
+                self.short_memory.flushed_this_run = False
+                self.current_step = 0
+                # In-memory once-per-session guard; no DB read on later runs.
+                self._persist_system_messages()
+                if self.use_working_memory and self.working_memory is not None:
+                    self.working_memory.clear_without_system_messages()
 
-        if reuse_last_user:
-            last_user = None
-            for msg in reversed(self.short_memory.messages):
-                if msg.role == "user":
-                    last_user = msg
-                    break
-            if last_user is None:
-                raise RuntimeError("reuse_last_user=True but no user message in short_memory")
-            self.request = request if request is not None else (last_user.content or "")
-            # Keep active leaf on the user so new assistant versions share parent_id=user.id
-            if last_user.id and self.session is not None:
+            # Prune leftover short_memory before a new run (multi-turn runtime loops).
+            if self.short_memory.messages and not reuse_last_user:
                 try:
-                    self.session.set_active_leaf(last_user.id, run_id=self.run_id)
-                except Exception:
-                    self.session.active_leaf_id = last_user.id
-        else:
-            self.request = request
-            # record request immediately.
-            if self.request is None:
-                raise ValueError("request is required when reuse_last_user=False")
-            self.update_memory("user", self.request)
+                    if await self.short_memory.prune(llm=self.llm):
+                        logger.info(
+                            "Short memory pruned before run (messages=%s strategy=%s)",
+                            len(self.short_memory.messages),
+                            self.short_memory.cleanup_strategy.value,
+                        )
+                except Exception as exc:
+                    logger.warning("Short memory prune before run failed: %s", exc)
 
-        if self.use_working_memory and self.working_memory is not None:
-            self.working_memory.clear_without_system_messages()
+            if reuse_last_user:
+                last_user = None
+                for msg in reversed(self.short_memory.messages):
+                    if msg.role == "user":
+                        last_user = msg
+                        break
+                if last_user is None:
+                    raise RuntimeError("reuse_last_user=True but no user message in short_memory")
+                self.request = request if request is not None else (last_user.content or "")
+                # Keep active leaf on the user so new assistant versions share parent_id=user.id
+                if last_user.id and self.session is not None:
+                    try:
+                        self.session.set_active_leaf(last_user.id, run_id=self.run_id)
+                    except Exception:
+                        self.session.active_leaf_id = last_user.id
+            else:
+                self.request = request
+                # Record the request immediately.
+                self.update_memory("user", self.request)
 
-        # New run begins; if we were previously paused, we are now resuming.
-        self.awaiting_human = False
-        self.last_request = self.request
-        self.last_result = None
+            self.last_request = self.request
+            self.last_result = None
 
-        results: List[str] = []
-        logger.info(f"🧑‍💻 Get request input: {self.request}")
-        self._emit_event(
-            "agent_run_start",
-            {
-                "name": self.name,
-                "max_steps": self.max_steps,
-                "request": self.request,
-                "request_len": len(self.request or ""),
-                "run_id": self.run_id,
-                "reuse_last_user": reuse_last_user,
-            },
-        )
-        try:
-            async with self.state_context(AgentState.RUNNING):
+            results: List[str] = []
+            logger.info(f"🧑‍💻 Get request input: {self.request}")
+            self._emit_event(
+                "agent_run_start",
+                {
+                    "name": self.name,
+                    "max_steps": self.max_steps,
+                    "request": self.request,
+                    "request_len": len(self.request or ""),
+                    "run_id": self.run_id,
+                    "reuse_last_user": reuse_last_user,
+                },
+            )
+            try:
                 while (
-                    self.current_step < self.max_steps and self.state != AgentState.FINISHED
+                    self.current_step < self.max_steps and self.state == AgentState.RUNNING
                 ):
                     self.current_step += 1
                     logger.info(f"Executing step {self.current_step}/{self.max_steps}")
@@ -595,68 +590,63 @@ class BaseAgent(BaseModel, ABC):
 
                     results.append(f"Step {self.current_step}: {step_result}")
 
-                if self.current_step >= self.max_steps:
+                if (
+                    self.current_step >= self.max_steps
+                    and self.state != AgentState.WAITING_FOR_HUMAN
+                ):
                     self.current_step = 0
-                    self.state = AgentState.IDLE
-                    results.append(
-                        f"Terminated: Reached max steps ({self.max_steps})"
-                    )
-            # self.last_result = step_result if step_result else "No last result as output"
-            output = "\n".join(results) if results else "No steps executed"
-
-# ===============================
-# END OF RUN
-# ===============================
-            self._emit_event(
-                "agent_run_end",
-                {
-                    "name": self.name,
-                    "current_step": self.current_step,
-                    "state": str(self.state),
-                    "output_len": len(output),
-                    "run_id": self.run_id,
-                },
-            )
-
-            # Select the last result from the short memory for output
-            if self.summarize_short_memory:
-                from weakagent.llm.summarize import summarize_short_memory as _summarize_short
-                summary_msg = await _summarize_short(
-                    self.llm, list(self.short_memory.messages)
+                    limit_result = f"Terminated: Reached max steps ({self.max_steps})"
+                    if resuming and not results:
+                        self.last_result = limit_result
+                    results.append(limit_result)
+                output = "\n".join(results) if results else "No steps executed"
+                waiting_for_human = self.state == AgentState.WAITING_FOR_HUMAN
+                end_state = self.state if waiting_for_human else AgentState.IDLE
+                self._emit_event(
+                    "agent_run_end",
+                    {
+                        "name": self.name,
+                        "current_step": self.current_step,
+                        "state": str(end_state),
+                        "output_len": len(output),
+                        "run_id": self.run_id,
+                    },
                 )
-                output = summary_msg.content or ""
+
+                if self.summarize_short_memory and not waiting_for_human:
+                    from weakagent.llm.summarize import summarize_short_memory as _summarize_short
+                    summary_msg = await _summarize_short(
+                        self.llm, list(self.short_memory.messages)
+                    )
+                    output = summary_msg.content or ""
+                    return output
+
+                if self.only_last_result:
+                    return self.last_result or ""
                 return output
 
-            # if only_last_result is True, return only the last result
-            if self.only_last_result:
-                return self.last_result or ""
-            return output
-        
-# ===============================
-#  Finalize Run
-# ===============================
-        finally:
-            # Snapshot: merge flushed segments + RAM, or save full short_memory.
-            try:
-                #TODO: Check if the short memory flush is needed
-                self.short_memory.finalize_run_memory(run_id=self.run_id)
-            except Exception:
-                logger.exception("Short memory finalize failed")
-
-            if (
-                not self.awaiting_human
-                and self.use_working_memory
-                and self.summarize_working_memory
-                and self.working_memory is not None
-            ):
+            finally:
+                # Snapshot: merge flushed segments + RAM, or save full short_memory.
                 try:
-                    threading.Thread(
-                        target=self.working_memory.summarize_and_save_sync,
-                        kwargs={"run_id": self.run_id},
-                        daemon=True,
-                    ).start()
+                    #TODO: Check if the short memory flush is needed
+                    self.short_memory.finalize_run_memory(run_id=self.run_id)
                 except Exception:
-                    logger.exception("Working memory summary failed")
+                    logger.exception("Short memory finalize failed")
+
+                if (
+                    self.state != AgentState.WAITING_FOR_HUMAN
+                    and self.use_working_memory
+                    and self.summarize_working_memory
+                    and self.working_memory is not None
+                ):
+                    try:
+                        threading.Thread(
+                            target=self.working_memory.summarize_and_save_sync,
+                            kwargs={"run_id": self.run_id},
+                            daemon=True,
+                        ).start()
+                    except Exception:
+                        logger.exception("Working memory summary failed")
 
 
     @abstractmethod

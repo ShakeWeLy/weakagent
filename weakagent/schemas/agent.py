@@ -5,6 +5,7 @@ class AgentState(str, Enum):
 
     IDLE = "IDLE"
     RUNNING = "RUNNING"
+    WAITING_FOR_HUMAN = "WAITING_FOR_HUMAN"
     FINISHED = "FINISHED"
     ERROR = "ERROR"
 
