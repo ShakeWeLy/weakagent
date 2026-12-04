@@ -1,7 +1,7 @@
 import json
 from typing import Any, Optional
 
-from weakagent.agent.brief import BriefAgent
+from .brief import BriefAgent
 from weakagent.utils.logger import get_logger
 from weakagent.schemas.tool import ToolCall
 from weakagent.tools import ToolCollection, Terminate, AskHumanTool

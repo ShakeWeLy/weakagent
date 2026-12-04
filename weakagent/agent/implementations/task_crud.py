@@ -14,7 +14,7 @@ from weakagent.tools.scheduler import (
 from weakagent.tools import Terminate, AskHumanTool
 
 from weakagent.utils.logger import get_logger
-from weakagent.agent.brief import BriefAgent
+from .brief import BriefAgent
 
 logger = get_logger(__name__)
 

@@ -2,10 +2,10 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Type
 
 from weakagent.agent.base import BaseAgent
-from weakagent.agent.brief import BriefAgent
-from weakagent.agent.chat import ChatAgent
-from weakagent.agent.multi_react import BriefReActMultiAgent
-from weakagent.agent.toolcall import ToolCallAgent
+from weakagent.agent.implementations.brief import BriefAgent
+from weakagent.agent.implementations.chat import ChatAgent
+from weakagent.agent.implementations.multi_react import BriefReActMultiAgent
+from weakagent.agent.implementations.toolcall import ToolCallAgent
 from weakagent.llm import LLM
 
 @dataclass

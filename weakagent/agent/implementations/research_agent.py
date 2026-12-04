@@ -1,7 +1,7 @@
 from typing import List, Optional, Union
 from pydantic import Field
 
-from weakagent.agent.brief import BriefAgent
+from .brief import BriefAgent
 from weakagent.tools import ToolCollection, WebSearch, Terminate
 from weakagent.schemas.tool import TOOL_CHOICE_TYPE, ToolChoice
 from weakagent.prompt.search import THINK_SYSTEM_PROMPT, ACT_SYSTEM_PROMPT

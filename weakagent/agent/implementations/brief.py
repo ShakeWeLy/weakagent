@@ -1,7 +1,7 @@
 from typing import List, Optional, Union
 from pydantic import Field
 
-from weakagent.agent.toolcall import ToolCallAgent
+from .toolcall import ToolCallAgent
 from weakagent.agent.llm_errors import handle_llm_think_error
 from weakagent.utils.logger import get_logger
 from weakagent.prompt.brief_react import ACT_SYSTEM_PROMPT, THINK_SYSTEM_PROMPT
@@ -153,3 +153,6 @@ class BriefAgent(ToolCallAgent):
                 f"Error encountered while processing: {str(e)}",
             )
             return False
+
+
+BriefReActAgent = BriefAgent
