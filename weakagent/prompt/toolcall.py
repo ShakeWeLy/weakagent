@@ -70,6 +70,9 @@ Call `terminate` when:
 
 """
 
+# ===============================
+# NEXT STEP PROMPT  not used anymore
+# ===============================
 NEXT_STEP_PROMPT = """
 You are determining the single best next execution step.
 

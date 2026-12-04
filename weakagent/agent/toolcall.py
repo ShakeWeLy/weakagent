@@ -9,7 +9,7 @@ from weakagent.agent.react import ReActAgent
 from weakagent.agent.llm_errors import handle_llm_think_error
 from weakagent.llm.llm import _extract_reasoning_content
 from weakagent.utils.logger import get_logger
-from weakagent.prompt.toolcall import NEXT_STEP_PROMPT, SYSTEM_PROMPT
+from weakagent.prompt.toolcall import SYSTEM_PROMPT
 from weakagent.schemas.tool import TOOL_CHOICE_TYPE, ToolCall, ToolChoice
 from weakagent.schemas.agent import AgentState
 from weakagent.schemas.message import Message
@@ -35,7 +35,6 @@ class ToolCallAgent(ReActAgent):
     )
 
     system_prompt: str = SYSTEM_PROMPT
-    next_step_prompt: str = NEXT_STEP_PROMPT
 
     available_tools: ToolCollection = ToolCollection(
         WebSearch(),
@@ -70,18 +69,10 @@ class ToolCallAgent(ReActAgent):
 
     async def think(self) -> bool:
         """Process current state and decide next actions using tools"""
-        # 把 NEXT_STEP_PROMPT 改成“仅作为本轮推理的临时消息传给 LLM，不写入 memory”，这样终端里的 Memory Trace 就不会再出现那条伪造的 user 消息。
-        request_messages = list(self.messages)
-        if self.use_next_step_prompt:
-            if self.next_step_prompt:
-                request_messages.append(Message.user_message(self.next_step_prompt.format(task=self.request)))
-        else:
-            pass  # not use next step prompt
-
         try:
             # Get response with tool options
             response = await self.llm.ask_tool(
-                messages=request_messages,
+                messages=list(self.messages),
                 system_msgs= self.system_messages,
                 tools=self.available_tools.to_params(),
                 tool_choice=self.tool_choices,
