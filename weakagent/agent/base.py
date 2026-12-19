@@ -524,18 +524,6 @@ class BaseAgent(BaseModel, ABC):
                 if self.use_working_memory and self.working_memory is not None:
                     self.working_memory.clear_without_system_messages()
 
-            # Prune leftover short_memory before a new run (multi-turn runtime loops).
-            if self.short_memory.messages and not reuse_last_user:
-                try:
-                    if await self.short_memory.prune(llm=self.llm):
-                        logger.info(
-                            "Short memory pruned before run (messages=%s strategy=%s)",
-                            len(self.short_memory.messages),
-                            self.short_memory.cleanup_strategy.value,
-                        )
-                except Exception as exc:
-                    logger.warning("Short memory prune before run failed: %s", exc)
-
             if reuse_last_user:
                 last_user = None
                 for msg in reversed(self.short_memory.messages):
@@ -592,18 +580,27 @@ class BaseAgent(BaseModel, ABC):
                         },
                     )
 
-                    # Memory flush: evict oldest messages to sqlite when over limit.
+                    # Prune when LLM has token budget; else flush to sqlite (legacy fallback).
                     try:
-                        result = self.short_memory.flush(run_id=self.run_id)
-                        if result.flushed:
+                        if self.short_memory.should_use_in_run_flush(self.llm):
+                            result = self.short_memory.flush(run_id=self.run_id)
+                            if result.flushed:
+                                logger.info(
+                                    "Short memory flushed run_id=%s flushed=%s kept=%s",
+                                    self.run_id,
+                                    result.flushed_count,
+                                    result.kept_count,
+                                )
+                        elif await self.short_memory.prune(llm=self.llm):
                             logger.info(
-                                "Short memory flushed run_id=%s flushed=%s kept=%s",
-                                self.run_id,
-                                result.flushed_count,
-                                result.kept_count,
+                                "Short memory pruned before step %s (messages=%s)",
+                                self.current_step,
+                                len(self.short_memory.messages),
                             )
                     except Exception as e:
-                        logger.warning("Short memory flush failed: %s", e)
+                        logger.warning(
+                            "Short memory flush/prune before step failed: %s", e
+                        )
 
                     step_result = await self.step()
                     # Agents like ToolCallAgent set last_result inside act(); ChatAgent

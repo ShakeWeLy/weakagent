@@ -10,6 +10,9 @@ temperature = 0.0
 supports_images = true
 use_max_completion_tokens = false
 enable_think = "default"
+# 配置 context_window 后：长对话 prune 压缩，同 run 内不 flush 摘历史（MiMo 示例 1M）
+# context_window = 1048576
+# reserve_completion_tokens = 8192
 
 [llm.fast]
 model = "deepseek-v4-flash"
@@ -19,6 +22,9 @@ max_tokens = 8192
 temperature = 0.0
 supports_images = true
 use_max_completion_tokens = false
+# 使用 fast profile 的 Agent 须在本段也配置（与 [llm] 对齐）
+# context_window = 1048576
+# reserve_completion_tokens = 8192
 
 # Ollama
 [llm.ollama]

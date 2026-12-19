@@ -73,6 +73,16 @@ class ShortMemory(BaseMemory):
     )
     compress_turn_threshold: int = Field(default=5)
     max_history_tool_chars: int = Field(default=20000)
+    summarize_on_token_pressure: bool = Field(
+        default=True,
+        description="KEEP_LAST_N 策略下超 token 预算时优先 LLM 摘要旧对话，而非直接丢半轮",
+    )
+    max_prune_rounds: int = Field(
+        default=6,
+        ge=1,
+        le=32,
+        description="单次 prune 最多迭代几轮，直到 needs_pruning 为 false",
+    )
 
     # Flush: evict oldest messages to sqlite; finalize merges back after the run.
     flushed_this_run: bool = Field(default=False)
@@ -233,6 +243,29 @@ class ShortMemory(BaseMemory):
     #--------------------------------------------
     # Cleanup helpers
     #--------------------------------------------
+    @staticmethod
+    def llm_has_token_budget(llm) -> bool:
+        """Whether LLM config defines a token budget for prune (not in-run flush).
+
+        Args:
+            llm: Agent LLM instance.
+
+        Returns:
+            True if ``context_window`` or ``max_input_tokens`` is set on the LLM.
+        """
+        if llm is None:
+            return False
+        if getattr(llm, "context_window", None):
+            return True
+        max_in = getattr(llm, "max_input_tokens", None)
+        return max_in is not None and int(max_in) > 0
+
+    def should_use_in_run_flush(self, llm) -> bool:
+        """In-run flush only when no token budget is configured (fallback by message count)."""
+        if ShortMemory.llm_has_token_budget(llm):
+            return False
+        return self.enable_message_limit_cleanup
+
     def needs_flush(self) -> bool:
         """True when in-memory messages exceed ``max_messages``."""
         return (
@@ -241,7 +274,12 @@ class ShortMemory(BaseMemory):
         )
 
     def flush(self, *, run_id: Optional[str] = None) -> ShortMemoryFlushResult:
-        """Evict oldest messages to sqlite; keep recent tail in RAM."""
+        """Evict oldest messages to sqlite; keep recent tail in RAM.
+
+        Used only as a fallback when :meth:`llm_has_token_budget` is false.
+        When a token budget exists, use :meth:`prune` instead so the model keeps
+        compressed context rather than losing flushed history mid-run.
+        """
         if not self.needs_flush():
             return ShortMemoryFlushResult(flushed=False)
 
@@ -452,16 +490,25 @@ class ShortMemory(BaseMemory):
         )
         return True
 
+    def _token_budget(self, llm) -> Optional[int]:
+        """Input token budget for prune; None when LLM has no window / max_input config."""
+        context_window = getattr(llm, "context_window", None)
+        if context_window:
+            reserve = getattr(llm, "reserve_completion_tokens", None)
+            if reserve is None:
+                reserve = getattr(llm, "max_tokens", 0)
+            return max(1, int(context_window) - int(reserve))
+        max_input = getattr(llm, "max_input_tokens", None)
+        if max_input is not None and int(max_input) > 0:
+            return int(max_input)
+        return None
+
     def _exceeds_token_window(self, llm) -> bool:
         if not self.enable_token_window_cleanup:
             return False
-        context_window = getattr(llm, "context_window", None)
-        if not context_window:
+        budget = self._token_budget(llm)
+        if budget is None:
             return False
-        reserve = getattr(llm, "reserve_completion_tokens", None)
-        if reserve is None:
-            reserve = getattr(llm, "max_tokens", 0)
-        budget = max(1, int(context_window) - int(reserve))
 
         formatted = llm.format_messages(
             self.messages, supports_images=getattr(llm, "supports_images", False)
@@ -469,11 +516,11 @@ class ShortMemory(BaseMemory):
         total = llm.count_message_tokens(formatted)
         if total > budget:
             logger.warning(
-                "Memory token window exceeded. total=%s budget=%s context_window=%s reserve=%s",
+                "Memory token window exceeded. total=%s budget=%s context_window=%s max_input_tokens=%s",
                 total,
                 budget,
-                context_window,
-                reserve,
+                getattr(llm, "context_window", None),
+                getattr(llm, "max_input_tokens", None),
             )
             return True
         return False
@@ -533,10 +580,45 @@ class ShortMemory(BaseMemory):
         return False
 
     async def prune(self, *, llm) -> bool:
-        """Prune short memory per ``cleanup_strategy``. Returns True if messages changed."""
+        """Prune short memory per ``cleanup_strategy``. Returns True if messages changed.
+
+        Runs up to ``max_prune_rounds`` until limits are satisfied or a round makes
+        no progress (avoids stopping after a single half-turn drop while still over budget).
+        """
         if not self.needs_pruning(llm=llm):
             return False
-        return await self.cleanup_if_needed(llm=llm)
+        changed = False
+        for round_idx in range(int(self.max_prune_rounds)):
+            if not self.needs_pruning(llm=llm):
+                break
+            round_changed = await self.cleanup_if_needed(llm=llm)
+            changed = changed or round_changed
+            if not round_changed:
+                logger.warning(
+                    "Short memory prune stopped round=%s: needs_pruning but no progress",
+                    round_idx + 1,
+                )
+                break
+        return changed
+
+    async def _apply_token_pressure(self, llm, *, prefer_summarize: bool) -> bool:
+        """Escalate when over token budget: summarize, compress, or drop older turns."""
+        if not self._exceeds_token_window(llm):
+            return False
+        turns = self._identify_complete_turns()
+        if (
+            prefer_summarize
+            and len(turns) >= 2
+            and self.summarize_on_token_pressure
+        ):
+            keep_n = min(
+                int(self.summarize_keep_last_n),
+                max(int(self.keep_last_n), 2),
+            )
+            return await self._summarize_then_keep_last_n(llm, keep_n)
+        if len(turns) < self.compress_turn_threshold:
+            return self._compress_all_turns_to_text_only()
+        return self._drop_older_half_turns()
 
     async def cleanup_if_needed(self, *, llm) -> bool:
         """Cleanup memory before a step/LLM call. Returns True if memory changed."""
@@ -548,12 +630,9 @@ class ShortMemory(BaseMemory):
             turns = self._identify_complete_turns()
             if len(turns) > self.max_context_turns:
                 changed |= self._drop_older_half_turns()
-            if self._exceeds_token_window(llm):
-                turns = self._identify_complete_turns()
-                if len(turns) < self.compress_turn_threshold:
-                    changed |= self._compress_all_turns_to_text_only()
-                else:
-                    changed |= self._drop_older_half_turns()
+            changed |= await self._apply_token_pressure(
+                llm, prefer_summarize=self.summarize_on_token_pressure
+            )
             if (
                 self.enable_message_limit_cleanup
                 and len(self.messages) > self.max_messages
@@ -564,11 +643,11 @@ class ShortMemory(BaseMemory):
         if self.cleanup_strategy == MemoryCleanupStrategy.SUMMARIZE_THEN_KEEP_LAST_N:
             turns = self._identify_complete_turns()
             if len(turns) > self.max_context_turns:
-                return await self._summarize_then_keep_last_n(
+                changed |= await self._summarize_then_keep_last_n(
                     llm, self.summarize_keep_last_n
                 )
             if self._exceeds_token_window(llm):
-                return await self._summarize_then_keep_last_n(
+                changed |= await self._summarize_then_keep_last_n(
                     llm, self.summarize_keep_last_n
                 )
             if (
@@ -580,24 +659,14 @@ class ShortMemory(BaseMemory):
                 )
             return changed
 
+        # KEEP_LAST_N (toolcall 默认): 轻量裁剪 → 轮次上限 → token 压力 → 条数上限
         turns = self._identify_complete_turns()
-        if (
-            self.enable_message_limit_cleanup
-            and len(turns) > self.keep_last_n
-        ):
+        if self.enable_message_limit_cleanup and len(turns) > self.keep_last_n:
             changed |= self._trim_keep_last_n(self.keep_last_n)
+        turns = self._identify_complete_turns()
         if len(turns) > self.max_context_turns:
             changed |= self._drop_older_half_turns()
-            return changed
-
-        if self._exceeds_token_window(llm):
-            turns = self._identify_complete_turns()
-            if len(turns) < self.compress_turn_threshold:
-                changed |= self._compress_all_turns_to_text_only()
-            else:
-                changed |= self._drop_older_half_turns()
-            return changed
-
+        changed |= await self._apply_token_pressure(llm, prefer_summarize=True)
         if self.enable_message_limit_cleanup and len(self.messages) > self.max_messages:
             changed |= self._trim_keep_last_n(self.keep_last_n)
         return changed

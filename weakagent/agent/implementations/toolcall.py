@@ -6,6 +6,7 @@ from typing import Any, List, Optional, Union, overload
 from pydantic import Field, model_validator
 
 from weakagent.agent.react import ReActAgent
+from weakagent.memory.short import MemoryCleanupStrategy, ShortMemory
 from weakagent.agent.llm_errors import handle_llm_think_error
 from weakagent.llm.llm import _extract_reasoning_content
 from weakagent.utils.logger import get_logger
@@ -48,6 +49,17 @@ class ToolCallAgent(ReActAgent):
 
     tool_calls: List[ToolCall] = Field(default_factory=list)
     _current_base64_image: Optional[str] = None
+
+    short_memory: ShortMemory = Field(
+        default_factory=lambda: ShortMemory(
+            cleanup_strategy=MemoryCleanupStrategy.TRUNCATE_TOOL_OUTPUT,
+            truncate_tool_chars=2000,
+            keep_last_n=16,
+            summarize_keep_last_n=12,
+            max_context_turns=40,
+            summarize_on_token_pressure=True,
+        ),
+    )
 
     max_steps: int = 130  # config 或子类可设 max_steps = 0 表示不限制
     max_observe: Optional[Union[int, bool]] = None # max observe in tool execute result.
