@@ -5,11 +5,32 @@
 ## 快速开始
 
 ```bash
-pip install -e .          # 开发安装
-# 或: pip install dist/weakagent-<version>-py3-none-any.whl
+pip install -e .
+cp config_example.toml config.toml   # 首次：复制模板
+# 编辑 config.toml：至少填 [llm].api_key（及 base_url / model）
 ```
 
-复制并编辑项目根目录的 `config.toml`（至少配置 `[llm]` 的 `api_key`）。入口示例见 `main.py`。
+**配置要点**（完整字段见 `config_example.toml`、详解见下文 [§6](#6-configtoml-简要配置)）：
+
+| 段 | 作用 |
+|----|------|
+| `[llm]` | 默认模型端点（`model`、`base_url`、`api_key`） |
+| `[llm.fast]` 等 | 命名 profile，供 Agent / 工厂选用 |
+| `[agent_defaults]` | `default_llm_profile`（如 `fast`）、`default_agent_type`（`main.py` 默认 `--agent`） |
+| `[agents.<名>]` | 自定义 Agent（`base` + `llm_profile` + `tools` 等），`<名>` 可作 `--agent` |
+
+内置 `default_agent_type` 可选：`chat`、`toolcall`、`code`、`brief`、`brief_react`、`react`、`multi_react`；自定义填 `[agents.*]` 的段名（示例 `personal`）。
+
+**交互 CLI**（项目根目录）：
+
+```bash
+python main.py
+python main.py --agent code
+python main.py --agent personal --load-last-session --last-session-messages 20
+python main.py --request "你好"
+```
+
+不加 `--agent` 时使用 `config.toml` 里 `[agent_defaults].default_agent_type`（未配则为 `toolcall`）。会话中输入 `exit` / `quit` / `q` 退出；日志同时写入 `run.log`。
 
 ---
 
@@ -63,7 +84,7 @@ factory = AgentFactory()
 factory.register_spec("chat_toolcall", AgentSpec(agent_cls=ChatToolcallAgent, ...))
 ```
 
-CLI 入口 `main.py` 默认启动 `toolcall`。用 `--agent` 选择 Agent 类型，`--load-last-session` 加载所选类型的上次会话。
+CLI 入口 `main.py`：默认 Agent 见 `[agent_defaults].default_agent_type`；`--agent` 可覆盖，`--load-last-session` 加载该类型的上次会话。
 
 ```bash
 python main.py --agent code --load-last-session --last-session-messages 20
@@ -253,13 +274,19 @@ print(mem.to_system_context(max_items=20))
 路径相对于**项目根**（`config.toml` 所在目录）。
 
 ```toml
-# 默认 LLM（也可用 [llm.fast]、[llm.deepseek.pro] 等命名配置，Agent 里 config_name="fast"）
 [llm]
 model = "deepseek-chat"
 base_url = "https://api.deepseek.com/v1"
 api_key = "YOUR_API_KEY"
 max_tokens = 8192
 temperature = 0.0
+
+[llm.fast]
+# 与 [llm] 同结构；Agent 通过 llm_profile = "fast" 或工厂默认选用
+
+[agent_defaults]
+default_llm_profile = "fast"
+default_agent_type = "personal"   # main.py 默认 --agent
 
 # 定时任务库
 [scheduler]
@@ -286,9 +313,10 @@ country = "cn"
 
 **说明：**
 
-- 多模型：增加 `[llm.xxx]` 段，创建 `LLM(config_name="xxx")` 或 Agent 构造参数传入。
-- Ollama：取消注释 `[llm]` 中 `api_type = 'ollama'` 示例并改 `base_url`。
-- 勿将真实 `api_key` 提交到 Git；可用环境变量或本地未跟踪的 `config.local.toml`（若项目支持）。
+- 多模型：增加 `[llm.xxx]`，代码里 `LLM(config_name="xxx")` 或配置里 `llm_profile = "xxx"`。
+- Ollama：使用 `[llm.ollama]`（见 `config_example.toml`），`base_url` 一般为 `http://localhost:11434/v1`。
+- 覆盖内置 Agent 默认项：`[agents.toolcall]` 且 `base = "toolcall"`（与段名一致）。
+- 勿将真实 `api_key` 提交到 Git。
 
 ---
 

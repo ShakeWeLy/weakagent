@@ -24,7 +24,10 @@ from weakagent.agent import AgentFactory, AgentRuntime
 from weakagent.config.settings import config
 from weakagent.utils.logger import logger
 
-DEFAULT_AGENT_TYPE = "toolcall"
+
+def _default_agent_type() -> str:
+    """CLI default agent key from config.toml [agent_defaults].default_agent_type."""
+    return config.agent_defaults.default_agent_type or "toolcall"
 
 
 def _cli_factory() -> AgentFactory:
@@ -36,18 +39,19 @@ def _cli_factory() -> AgentFactory:
 
 async def run_interactive_loop(
     *,
-    agent_type: str = DEFAULT_AGENT_TYPE,
+    agent_type: Optional[str] = None,
     factory: Optional[AgentFactory] = None,
     first_request: Optional[str] = None,
     load_last_session: bool = False,
     last_session_messages: int = 10,
 ) -> None:
     """Create the selected agent and run the CLI adapter loop until exit/quit/q."""
+    agent_type = agent_type or _default_agent_type()
     runtime = await AgentRuntime.instance(factory=factory or _cli_factory())
     agent_id = runtime.create_agent(
         agent_type,
         agent_id=agent_type,
-        name="toolcall_agent" if agent_type == DEFAULT_AGENT_TYPE else None,
+        name="toolcall_agent" if agent_type == "toolcall" else None,
     )
 
     agent = runtime.get(agent_id)
@@ -78,7 +82,7 @@ async def main() -> None:
     parser.add_argument(
         "--agent",
         choices=factory.supported_types,
-        default=DEFAULT_AGENT_TYPE,
+        default=_default_agent_type(),
         help="Agent type to run (default: %(default)s)",
     )
     parser.add_argument(
