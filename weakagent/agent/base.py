@@ -9,6 +9,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
+from weakagent.config.settings import resolve_llm_config_name
 from weakagent.llm import LLM
 from weakagent.utils.logger import get_logger
 from weakagent.schemas.message import ROLE_TYPE, Message, Role
@@ -49,8 +50,16 @@ class BaseAgent(BaseModel, ABC):
         None, description="Prompt for determining next action"
     )
 
-    # Dependencies
-    llm: LLM = Field(default_factory=LLM, description="Language model instance")
+    # Dependencies（未传 ``llm`` 时由 ``initialize_agent`` 按 config 解析）
+    llm: Optional[LLM] = Field(default=None, description="Language model instance")
+    llm_profile: Optional[str] = Field(
+        default=None,
+        description="``config.toml`` 中 [llm.<profile>] 名；优先于 agent_defaults",
+    )
+    agent_type: Optional[str] = Field(
+        default=None,
+        description="工厂注册类型键，用于读取 [agents.<type>] 的 llm_profile",
+    )
 
     # Execution control
     max_steps: int = Field(default=10, description="Maximum steps before termination")
@@ -179,7 +188,14 @@ class BaseAgent(BaseModel, ABC):
         """Initialize agent with default settings if not provided."""
         try:
             if self.llm is None or not isinstance(self.llm, LLM):
-                self.llm = LLM(config_name=self.name.lower())
+                type_key = self.agent_type or self.name.lower()
+                self.llm = LLM(
+                    config_name=resolve_llm_config_name(
+                        llm_profile=self.llm_profile,
+                        agent_type=type_key,
+                        agent_name=self.name,
+                    )
+                )
             if not isinstance(self.short_memory, ShortMemory):
                 self.short_memory = ShortMemory(
                     run_id=self.run_id,

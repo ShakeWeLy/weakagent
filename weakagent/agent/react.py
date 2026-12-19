@@ -19,7 +19,7 @@ class ReActAgent(BaseAgent, ABC):
     system_prompt: Optional[str] = None
     next_step_prompt: Optional[str] = None
 
-    llm: Optional[LLM] = Field(default_factory=LLM)
+    llm: Optional[LLM] = None
     short_memory: ShortMemory = Field(default_factory=ShortMemory)
     state: AgentState = Field(default=AgentState.IDLE, description="Current agent state")
 

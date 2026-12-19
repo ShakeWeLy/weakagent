@@ -1,4 +1,6 @@
-# Global LLM configuration
+# =======================================================
+# LLM Configuration
+# =======================================================
 [llm]
 model = "deepseek-v4-flash"
 base_url = "https://api.deepseek.com/v1"
@@ -18,49 +20,27 @@ temperature = 0.0
 supports_images = true
 use_max_completion_tokens = false
 
-[llm.deepseek_default]
-model = "deepseek-v4-flash"
-base_url = "https://api.deepseek.com/v1"
-api_key = "sk-"
-max_tokens = 8192
+# Ollama
+[llm.ollama]
+model = "llama3.2"
+base_url = "http://localhost:11434/v1"
+api_key = "ollama"
+max_tokens = 4096
 temperature = 0.0
-supports_images = true
-use_max_completion_tokens = false
-
-[llm.deepseek_pro]
-model = "deepseek-v4-pro"
-base_url = "https://api.deepseek.com/v1"
-api_key = "sk-"
-max_tokens = 8192
-temperature = 0.0
-supports_images = true
-use_max_completion_tokens = false
-
-# kimi
-[llm.kimi_default]
-model = "kimi-k2.5"
-base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
-api_key = "sk-"
-max_tokens = 8192
-temperature = 0.0
-supports_images = true
-use_max_completion_tokens = false
 
 
-# [llm] #OLLAMA:
-# api_type = 'ollama'
-# model = "llama3.2"
-# base_url = "http://localhost:11434/v1"
-# api_key = "ollama"
-# max_tokens = 4096
-# temperature = 0.0
+# =======================================================
+# Agent Configuration
+# =======================================================
+# 全局默认 LLM profile（工厂未指定 default_llm_profile 时生效）
+[agent_defaults]
+default_llm_profile = "fast"
 
-# Optional configuration for specific LLM models
-[llm.vision]
-model = "mimo-v2.5"       # The vision model to use
-base_url = "https://api.example.com/v1" # API endpoint URL for vision model
-api_key = "sk-"  # Your API key for vision model
-max_tokens = 8192                          # Maximum number of tokens in the response
+# 覆盖内置类型 toolcall 的默认项（须 base = "toolcall"）
+# [agents.toolcall]
+# base = "toolcall"
+# llm_profile = "fast"
+# max_steps = 12
 
 [agents.personal]
 base = "toolcall"
@@ -74,24 +54,44 @@ only_last_result = true
 mcp_enabled = false
 skills_enabled = false
 
+
+# =======================================================
+# Scheduler Configuration
+# =======================================================
 [scheduler]
 # SQLite path for TaskStore. Relative paths are resolved from project root (config.toml directory).
 db_path = "weakagent.sqlite3"
 
+
+# =======================================================
+# Conversation Configuration
+# =======================================================
 [conversation]
 # SQLite path for persisted agent conversation tables.
 db_path = "weakagent.sqlite3"
 
+
+# =======================================================
+# Runtime Session Configuration
+# =======================================================
 [runtime_session]
 db_path = "weakagent.sqlite3"
 summarize_on_close = false
 
+
+# =======================================================
+# Skills Configuration
+# =======================================================
 [skills]
 # builtin: project root skills/ ; custom: workspace/skills/ (skills_config.json)
 builtin_dir = "skills"
 custom_dir = "workspace/skills"
 # exclude = ["knowledge-wiki"]
 
+
+# =======================================================
+# Search Configuration
+# =======================================================
 # Web search (web_search tool). Optional; defaults are sensible for DuckDuckGo-first.
 [search]
 # Search engine for agent to use. Default is "Google", can be set to "Baidu" or "DuckDuckGo" or "Bing".
@@ -109,6 +109,9 @@ lang = "zh"
 country = "cn"
 
 
+# =======================================================
+# MCP Configuration
+# =======================================================
 # External MCP (e.g. Record App Streamable HTTP on :3001)
 [mcp]
 enabled = true

@@ -7,7 +7,7 @@ from weakagent.agent.implementations.chat import ChatAgent
 from weakagent.agent.implementations.code import CodeAgent
 from weakagent.agent.implementations.multi_react import BriefReActMultiAgent
 from weakagent.agent.implementations.toolcall import ToolCallAgent
-from weakagent.config.settings import AgentProfile, config
+from weakagent.config.settings import AgentProfile, config, resolve_llm_config_name
 from weakagent.llm import LLM
 from weakagent.tools.tool_collection import ToolCollection, get_builtin_tool_registry
 
@@ -47,15 +47,26 @@ class AgentFactory:
             "multi_react": AgentSpec(agent_cls=BriefReActMultiAgent),
         }
 
-        self.register_many({
-            key: self._load_configured_spec(key, profile)
-            for key, profile in config.agents.items()
-        })
+        custom_agents: Dict[str, AgentProfile] = {}
+        for key, profile in config.agents.items():
+            if key in self._registry:
+                if profile.base != key:
+                    raise ValueError(
+                        f"[agents.{key}] conflicts with built-in type; "
+                        f"set base = {key!r} to override defaults"
+                    )
+                self._registry[key] = self._load_configured_spec(key, profile)
+            else:
+                custom_agents[key] = profile
+        self.register_many(
+            {
+                key: self._load_configured_spec(key, profile)
+                for key, profile in custom_agents.items()
+            }
+        )
 
     def _load_configured_spec(self, agent_type: str, profile: AgentProfile) -> AgentSpec:
         base = self._registry.get(profile.base)
-        if agent_type in self._registry:
-            raise ValueError(f"[agents.{agent_type}] conflicts with a built-in agent type")
         if base is None:
             raise ValueError(f"[agents.{agent_type}] unknown built-in base {profile.base!r}")
         if profile.llm_profile and profile.llm_profile not in config.llm:
@@ -152,15 +163,22 @@ class AgentFactory:
                 if collection.add_tool_by_name(tool_name) is None:
                     raise ValueError(f"Agent {agent_type!r} could not mount tool {tool_name!r}")
             payload["available_tools"] = collection
-        # override name and llm if provided
+        payload.setdefault("agent_type", agent_type)
         if name is not None:
             payload["name"] = name
+        explicit_profile = config_name or spec.llm_profile
+        if explicit_profile is not None and "llm_profile" not in payload:
+            payload["llm_profile"] = explicit_profile
         if llm is not None:
             payload["llm"] = llm
-        else:
-            profile = config_name or spec.llm_profile or self._default_llm_profile
-            if profile and (config_name or "llm" not in payload):
-                payload["llm"] = LLM(config_name=profile)
+        elif "llm" not in payload:
+            resolved = resolve_llm_config_name(
+                llm_profile=explicit_profile,
+                agent_type=agent_type,
+                agent_name=payload.get("name"),
+                factory_default_llm_profile=self._default_llm_profile,
+            )
+            payload["llm"] = LLM(config_name=resolved)
 
         return spec.agent_cls(**payload)
 

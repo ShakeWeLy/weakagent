@@ -199,7 +199,8 @@ class ToolCallAgent(ReActAgent):
             self._current_base64_image = None
 
             result = await self.execute_tool(command)
-            _obs_prefix = f"Observed output of cmd `{command.function.name}` executed:\n"
+            # _obs_prefix = f"Observed output of cmd `{command.function.name}` executed:\n"
+            _obs_prefix = ""
             self.last_result = result.removeprefix(_obs_prefix)
 
             if self.max_observe:
@@ -268,7 +269,8 @@ class ToolCallAgent(ReActAgent):
 
             # Format result for display (standard case)
             observation = (
-                f"Observed output of cmd `{name}` executed:\n{result.output}"
+                # f"Observed output of cmd `{name}` executed:\n{result.output}"
+                f"{result.output}"
                 if result.success and result.output
                 else f"Cmd `{name}` completed with no output: {result.error}"
             )

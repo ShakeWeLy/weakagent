@@ -21,6 +21,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from weakagent.adapters.output import CLIOutput
 from weakagent.agent import AgentFactory, AgentRuntime
+from weakagent.config.settings import config
 from weakagent.utils.logger import logger
 
 DEFAULT_AGENT_TYPE = "toolcall"
@@ -28,7 +29,7 @@ DEFAULT_AGENT_TYPE = "toolcall"
 
 def _cli_factory() -> AgentFactory:
     return AgentFactory(
-        default_llm_profile="fast",
+        default_llm_profile=config.agent_defaults.default_llm_profile or "fast",
         default_kwargs={"mcp_enabled": False, "skills_enabled": False, "use_long_memory": False},
     )
 

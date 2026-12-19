@@ -118,6 +118,17 @@ class RuntimeSessionSettings(DbPathSettings):
     summarize_on_close: bool = False
 
 
+class AgentDefaultsSettings(BaseModel):
+    """`[agent_defaults]`：全局 Agent 默认项（如默认 LLM profile）。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    default_llm_profile: Optional[str] = Field(
+        default=None,
+        description="未显式指定时，Agent 使用的 [llm.<name>] profile 名",
+    )
+
+
 class SkillsSettings(BaseModel):
     """`[skills]` 段。"""
 
@@ -148,6 +159,7 @@ class AgentProfile(BaseModel):
 
 class _AppConfig(BaseModel):
     llm: Dict[str, LLMSettings] = Field(default_factory=dict)
+    agent_defaults: AgentDefaultsSettings = Field(default_factory=AgentDefaultsSettings)
     search: SearchSettings = Field(default_factory=SearchSettings)
     scheduler: DbPathSettings = Field(
         default_factory=lambda: DbPathSettings(db_path="tasks.sqlite3")
@@ -286,6 +298,12 @@ class Config:
         mcp_section = self._raw.get("mcp") or {}
         self._config = _AppConfig(
             llm=self._build_llm_dict(self._raw),
+            agent_defaults=self._parse_section(
+                self._raw,
+                "agent_defaults",
+                AgentDefaultsSettings,
+                AgentDefaultsSettings(),
+            ),
             search=self._parse_section(
                 self._raw, "search", SearchSettings, SearchSettings()
             ),
@@ -351,6 +369,11 @@ class Config:
         return self._config.llm
 
     @property
+    def agent_defaults(self) -> AgentDefaultsSettings:
+        assert self._config is not None
+        return self._config.agent_defaults
+
+    @property
     def agents(self) -> Dict[str, AgentProfile]:
         return TypeAdapter(Dict[str, AgentProfile]).validate_python(self._raw.get("agents", {}))
 
@@ -391,6 +414,52 @@ class Config:
 
 
 config = Config()
+
+
+def resolve_llm_config_name(
+    *,
+    llm_profile: Optional[str] = None,
+    agent_type: Optional[str] = None,
+    agent_name: Optional[str] = None,
+    factory_default_llm_profile: Optional[str] = None,
+) -> str:
+    """按优先级解析 Agent 应使用的 ``[llm.<profile>]`` 名。
+
+    顺序：显式 ``llm_profile`` → ``[agents.<agent_type>]`` → 按 ``agent_name`` 匹配
+    自定义 agent → 工厂默认 → ``[agent_defaults].default_llm_profile`` → ``default``。
+
+    Args:
+        llm_profile: Agent 或工厂显式指定的 profile。
+        agent_type: 注册表类型键（如 ``toolcall``、``personal``）。
+        agent_name: Agent 展示名，用于匹配 ``[agents.*].name``。
+        factory_default_llm_profile: ``AgentFactory(default_llm_profile=...)``。
+
+    Returns:
+        ``config.llm`` 中存在的 profile 名；若无则 ``"default"``。
+    """
+    profiles = config.llm
+    ordered: List[Optional[str]] = [llm_profile]
+    agents = config.agents
+    if agent_type and agent_type in agents:
+        ordered.append(agents[agent_type].llm_profile)
+    if agent_name:
+        for prof in agents.values():
+            if prof.name == agent_name:
+                ordered.append(prof.llm_profile)
+                break
+    ordered.extend(
+        [
+            factory_default_llm_profile,
+            config.agent_defaults.default_llm_profile,
+            "default",
+        ]
+    )
+    for name in ordered:
+        if name and name in profiles:
+            return name
+    if profiles:
+        return next(iter(profiles))
+    return "default"
 
 
 def get_project_root() -> Path:

@@ -1,4 +1,3 @@
-from weakagent.llm.llm import LLM
 from weakagent.schemas.message import Message
 from weakagent.agent.base import BaseAgent
 from weakagent.memory.short import ShortMemory
@@ -28,7 +27,6 @@ class ChatAgent(BaseAgent):
     description: str = "A chat agent that can chat with the user."
     system_prompt: str = CHAT_SYSTEM_PROMPT
     next_step_prompt: str = "You are a chat agent that can chat with the user."
-    llm: LLM = LLM()
     short_memory: ShortMemory = ShortMemory(
         cleanup_strategy=MemoryCleanupStrategy.TRUNCATE_TOOL_OUTPUT,
         truncate_tool_chars=1500,
