@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import uuid
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -14,6 +13,10 @@ from weakagent.memory.message_store import (
     to_extra_dict,
 )
 from weakagent.memory.message import Message
+from weakagent.memory.conversation_persist import (
+    enqueue_conversation_persist,
+    mark_schema_ready,
+)
 from weakagent.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -95,6 +98,7 @@ class ConversationMemory(BaseMemory):
                 "CREATE INDEX IF NOT EXISTS idx_tool_call_message_id ON tool_call(message_id)"
             )
             conn.commit()
+        mark_schema_ready(self.db_path)
 
     @staticmethod
     def _migrate_schema(conn) -> None:
@@ -183,6 +187,7 @@ class ConversationMemory(BaseMemory):
         return conn
 
     def _persist_message(self, message: Message, extra: Optional[Dict[str, Any]] = None) -> None:
+        """Assign IDs on caller thread, then enqueue SQLite work to a background worker."""
         message_id = message.id or f"cmsg_{uuid.uuid4().hex[:16]}"
         message.id = message_id
         if message.run_id is None and self.run_id:
@@ -205,84 +210,28 @@ class ConversationMemory(BaseMemory):
         if extra:
             payload.update(extra)
 
-        with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO conversation_message(
-                    message_id, session_id, run_id, parent_id, parent_run_id,
-                    user_id, agent_type, agent_id, role, content, extra, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    message_id,
-                    self.session_id,
-                    message.run_id or self.run_id,
-                    message.parent_id,
-                    message.parent_run_id or self.parent_run_id,
-                    self.user_id,
-                    self.agent_type,
-                    self.agent_id,
-                    str(message.role),
-                    message.content,
-                    json.dumps(payload, ensure_ascii=False),
-                    self.utc_now_iso(),
-                ),
-            )
+        created_at = self.utc_now_iso()
+        tool_calls = (
+            [to_extra_dict(tc) for tc in message.tool_calls] if message.tool_calls else None
+        )
 
-            if message.tool_calls:
-                for call in message.tool_calls:
-                    call_dict = to_extra_dict(call)
-                    tc_id = call_dict.get("id")
-                    fn = call_dict.get("function") or {}
-                    tool_name = fn.get("name")
-                    tool_input = fn.get("arguments")
-                    conn.execute(
-                        """
-                        INSERT INTO tool_call(
-                            tool_call_id, message_id, tool_name, tool_input, status, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(tool_call_id) DO UPDATE SET
-                            message_id = excluded.message_id,
-                            tool_name = excluded.tool_name,
-                            tool_input = excluded.tool_input,
-                            status = excluded.status
-                        """,
-                        (
-                            tc_id,
-                            message_id,
-                            tool_name,
-                            json.dumps(tool_input, ensure_ascii=False)
-                            if isinstance(tool_input, (dict, list))
-                            else str(tool_input) if tool_input is not None else None,
-                            "running",
-                            self.utc_now_iso(),
-                        ),
-                    )
-
-            if message.role == "tool" and message.tool_call_id:
-                tool_status = "failed" if (message.content or "").startswith("Error") else "success"
-                updated = conn.execute(
-                    """
-                    UPDATE tool_call
-                    SET tool_output = ?, status = ?
-                    WHERE tool_call_id = ?
-                    """,
-                    (message.content, tool_status, message.tool_call_id),
-                )
-                if updated.rowcount == 0:
-                    conn.execute(
-                        """
-                        INSERT INTO tool_call(
-                            tool_call_id, message_id, tool_name, tool_output, status, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            message.tool_call_id,
-                            message_id,
-                            message.name,
-                            message.content,
-                            tool_status,
-                            self.utc_now_iso(),
-                        ),
-                    )
-            conn.commit()
+        enqueue_conversation_persist(
+            {
+                "db_path": self.db_path,
+                "message_id": message_id,
+                "session_id": self.session_id,
+                "message_run_id": message.run_id or self.run_id,
+                "parent_id": message.parent_id,
+                "parent_run_id": message.parent_run_id or self.parent_run_id,
+                "user_id": self.user_id,
+                "agent_type": self.agent_type,
+                "agent_id": self.agent_id,
+                "role": str(message.role),
+                "content": message.content,
+                "extra": payload,
+                "created_at": created_at,
+                "tool_calls": tool_calls,
+                "tool_call_id": message.tool_call_id,
+                "tool_name": message.name,
+            }
+        )
