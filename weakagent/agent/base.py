@@ -126,7 +126,10 @@ class BaseAgent(BaseModel, ABC):
     last_result: Optional[str] = Field(default=None)
 
     # Optional
-    only_last_result: bool = Field(default=False, description="If only return last output result from agent")
+    only_last_result: bool = Field(
+        default=True,
+        description="If True, run() returns last_result only (not per-step trace)",
+    )
     summarize_short_memory: bool = Field(default=False, description="If return the summarize of the short memory")
     use_working_memory: bool = Field(default=False, description="Whether to enable working memory")
     summarize_working_memory: bool = Field(default=False, description="If summarize the working memory to enable SKILLS_USAGE_PROMPT")

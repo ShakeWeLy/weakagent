@@ -127,6 +127,10 @@ class AgentDefaultsSettings(BaseModel):
         default=None,
         description="未显式指定时，Agent 使用的 [llm.<name>] profile 名",
     )
+    default_agent_type: Optional[str] = Field(
+        default=None,
+        description="`main.py` 未传 --agent 时使用的工厂注册类型键",
+    )
 
 
 class SkillsSettings(BaseModel):

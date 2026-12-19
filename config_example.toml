@@ -35,12 +35,33 @@ temperature = 0.0
 # 全局默认 LLM profile（工厂未指定 default_llm_profile 时生效）
 [agent_defaults]
 default_llm_profile = "fast"
+# main.py 默认 --agent（也可用 python main.py --agent code 覆盖）
+# 内置: chat | toolcall | code | brief | brief_react | react | multi_react
+# 自定义: [agents.<名>] 的 <名>，例如 personal
+default_agent_type = "personal"
 
-# 覆盖内置类型 toolcall 的默认项（须 base = "toolcall"）
-# [agents.toolcall]
-# base = "toolcall"
-# llm_profile = "fast"
-# max_steps = 12
+# 覆盖内置 toolcall（base 必须与段名一致）
+#
+# TOML 规则：
+# - 不能写「只有 key、没有 value」（如 `max_steps =`），文件无法解析。
+# - 想沿用代码默认：直接删掉该行或保持注释，不要写空字符串占位（`name = ""` 等会触发校验失败或清空提示词）。
+# - `description = ""` 虽可解析，一般会变成空描述，不推荐。
+#
+# 代码内置默认（未在 config 覆盖时）：name=toolcall，max_steps=30，only_last_result=true，
+# tools=web_search+ask_human+terminate+bash，mcp_enabled=[mcp].enabled，skills 未单独关则 true。
+[agents.toolcall]
+base = "toolcall"
+# name = "toolcall"
+# description = "an agent that can execute tool calls."
+# system_prompt = "..."
+# system_prompt_file = "prompts/toolcall.md"
+llm_profile = "fast"
+# tools = ["web_search", "ask_human", "terminate", "bash"]
+max_steps = 30
+only_last_result = true
+mcp_enabled = true
+skills_enabled = true
+# use_long_memory = false
 
 [agents.personal]
 base = "toolcall"
