@@ -101,7 +101,9 @@ class ToolCallAgent(ReActAgent):
         content = response.content if response and response.content else ""
         reasoning = _extract_reasoning_content(response)
 
-        # Log response info
+        # Log response info (reasoning before visible content when present)
+        if reasoning:
+            logger.info(f"💭 {self.name} reasoning: {reasoning}")
         logger.info(f"✨ {self.name}'s thoughts: {content}")
         logger.info(
             f"🛠️ {self.name} selected {len(tool_calls) if tool_calls else 0} tools to use"
@@ -179,13 +181,9 @@ class ToolCallAgent(ReActAgent):
         if not self.tool_calls:
             if self.tool_choices == ToolChoice.REQUIRED:
                 raise ValueError(TOOL_CALL_REQUIRED)
-            # Return last message content and change agent state to finished
+            # Assistant was already appended in think(); only finalize run state.
             if self.messages[-1].content:
                 final_content = self.messages[-1].content
-                self.update_memory(
-                    "assistant",
-                    final_content,
-                )
                 self.last_result = final_content
                 self.state = AgentState.FINISHED
                 logger.info(
