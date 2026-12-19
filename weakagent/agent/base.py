@@ -61,8 +61,12 @@ class BaseAgent(BaseModel, ABC):
         description="工厂注册类型键，用于读取 [agents.<type>] 的 llm_profile",
     )
 
-    # Execution control
-    max_steps: int = Field(default=10, description="Maximum steps before termination")
+    # Execution control（max_steps=0 表示不限制步数，仍受 FINISHED / terminate 等状态约束）
+    max_steps: int = Field(
+        default=10,
+        ge=0,
+        description="Maximum steps per run; 0 means unlimited",
+    )
     current_step: int = Field(default=0, description="Current step in execution")
     duplicate_threshold: int = 2
     on_event: Optional[EventCallback] = Field(
@@ -145,6 +149,14 @@ class BaseAgent(BaseModel, ABC):
     _pending_recovery_request: Optional[str] = PrivateAttr(default=None)
     _last_recovery_fingerprint: Optional[str] = PrivateAttr(default=None)
     _recovery_attempt_count: int = PrivateAttr(default=0)
+
+    def _step_budget_unlimited(self) -> bool:
+        """True when max_steps=0 (no step cap for this run)."""
+        return self.max_steps == 0
+
+    def _max_steps_display(self) -> str:
+        """Label for logs/events when step cap may be unlimited."""
+        return "∞" if self._step_budget_unlimited() else str(self.max_steps)
 
     def reset_recovery_budget(self) -> None:
         """Clear recovery dedupe state (call when the user sends a fresh request)."""
@@ -561,11 +573,16 @@ class BaseAgent(BaseModel, ABC):
                 },
             )
             try:
-                while (
-                    self.current_step < self.max_steps and self.state == AgentState.RUNNING
+                while self.state == AgentState.RUNNING and (
+                    self._step_budget_unlimited()
+                    or self.current_step < self.max_steps
                 ):
                     self.current_step += 1
-                    logger.info(f"Executing step {self.current_step}/{self.max_steps}")
+                    logger.info(
+                        "Executing step %s/%s",
+                        self.current_step,
+                        self._max_steps_display(),
+                    )
                     self._emit_event(
                         "agent_step_start",
                         {
@@ -610,7 +627,8 @@ class BaseAgent(BaseModel, ABC):
                     results.append(f"Step {self.current_step}: {step_result}")
 
                 if (
-                    self.current_step >= self.max_steps
+                    not self._step_budget_unlimited()
+                    and self.current_step >= self.max_steps
                     and self.state != AgentState.WAITING_FOR_HUMAN
                 ):
                     self.current_step = 0

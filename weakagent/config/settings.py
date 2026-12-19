@@ -154,7 +154,11 @@ class AgentProfile(BaseModel):
     system_prompt_file: Optional[str] = Field(default=None, min_length=1)
     llm_profile: Optional[str] = Field(default=None, min_length=1)
     tools: Optional[List[str]] = None
-    max_steps: Optional[int] = Field(default=None, gt=0)
+    max_steps: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="0 表示不限制步数；省略则用内置 Agent 默认",
+    )
     only_last_result: Optional[bool] = None
     mcp_enabled: Optional[bool] = None
     skills_enabled: Optional[bool] = None

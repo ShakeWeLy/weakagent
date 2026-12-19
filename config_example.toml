@@ -57,7 +57,7 @@ base = "toolcall"
 # system_prompt_file = "prompts/toolcall.md"
 llm_profile = "fast"
 # tools = ["web_search", "ask_human", "terminate", "bash"]
-max_steps = 30
+max_steps = 30                           # 0 = 不限制步数
 only_last_result = true
 mcp_enabled = true
 skills_enabled = true

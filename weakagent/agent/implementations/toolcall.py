@@ -49,7 +49,7 @@ class ToolCallAgent(ReActAgent):
     tool_calls: List[ToolCall] = Field(default_factory=list)
     _current_base64_image: Optional[str] = None
 
-    max_steps: int = 30
+    max_steps: int = 130  # config 或子类可设 max_steps = 0 表示不限制
     max_observe: Optional[Union[int, bool]] = None # max observe in tool execute result.
 
     @model_validator(mode="after")
