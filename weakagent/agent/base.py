@@ -548,7 +548,7 @@ class BaseAgent(BaseModel, ABC):
             self.last_result = None
 
             results: List[str] = []
-            logger.info(f"🧑‍💻 Get request input: {self.request}")
+            logger.info(f"🧑 Get request input: {self.request}")
             self._emit_event(
                 "agent_run_start",
                 {
