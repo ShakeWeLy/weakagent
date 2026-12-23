@@ -660,12 +660,13 @@ class BaseAgent(BaseModel, ABC):
                 return output
 
             finally:
-                # Snapshot: merge flushed segments + RAM, or save full short_memory.
-                try:
-                    #TODO: Check if the short memory flush is needed
-                    self.short_memory.finalize_run_memory(run_id=self.run_id)
-                except Exception:
-                    logger.exception("Short memory finalize failed")
+                # Defer heavy SQLite snapshot while waiting for user input so the CLI can
+                # print the question and show You> without blocking on json.dumps + UPSERT.
+                if self.state != AgentState.WAITING_FOR_HUMAN:
+                    try:
+                        self.short_memory.finalize_run_memory(run_id=self.run_id)
+                    except Exception:
+                        logger.exception("Short memory finalize failed")
 
                 if (
                     self.state != AgentState.WAITING_FOR_HUMAN

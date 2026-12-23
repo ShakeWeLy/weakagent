@@ -424,4 +424,6 @@ class ToolCallAgent(ReActAgent):
                 logger.info(f"🧨 ToolcallAgent '{self.name}' available tools: {self.available_tools.tool_map}")
             return await super().run(request, reuse_last_user=reuse_last_user)
         finally:
-            await self.cleanup()
+            # MCP/tool teardown can wait until the run truly ends, not each human pause.
+            if self.state != AgentState.WAITING_FOR_HUMAN:
+                await self.cleanup()

@@ -11,7 +11,7 @@ class BaseOutputSource(ABC):
 
 class CLIOutput(BaseOutputSource):
     def dispatch(self, message: str) -> None:
-        print(message)
+        print(message, flush=True)
 
 class VoiceOutput(BaseOutputSource):
     def dispatch(self, message: str) -> None:
